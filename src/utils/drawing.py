@@ -1,0 +1,210 @@
+"""Overlay drawing: face landmarks, hands, objects, phone boxes and the status HUD.
+
+All functions draw **in place** on the BGR frame they receive and return it.
+Nothing here makes decisions; it only visualises a
+:class:`~src.core.focus_engine.FocusSnapshot`.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+import cv2
+import numpy as np
+
+from src.core.focus_engine import FocusSnapshot, FocusState
+from src.core.recognition import HandsStatus, RecognitionStatus, RecognizedObject
+from src.detection.eye_tracking import LEFT_EYE_EAR_INDICES, RIGHT_EYE_EAR_INDICES
+from src.detection.face_tracking import FaceLandmarks, face_connections
+from src.detection.hand_object import Association
+from src.detection.hand_tracking import FINGERTIP_INDICES, hand_connections
+from src.detection.phone_detection import PhoneStatus
+
+# BGR colours (OpenCV order).  GREEN matches the dashboard's accent colour.
+GREEN = (94, 197, 34)
+DIM_GREEN = (70, 120, 50)
+RED = (68, 68, 239)
+AMBER = (11, 158, 245)
+GRAY = (160, 160, 160)
+WHITE = (245, 245, 245)
+BLACK = (0, 0, 0)
+SKY = (235, 190, 60)  # hands (a light blue, clearly different from the green face mesh)
+
+ASSOCIATION_COLORS: dict[Association, tuple[int, int, int]] = {
+    Association.HELD: GREEN,
+    Association.NEAR: AMBER,
+    Association.NONE: SKY,
+}
+ASSOCIATION_WORDS: dict[Association, str] = {
+    Association.HELD: "holding",
+    Association.NEAR: "near hand",
+    Association.NONE: "",
+}
+
+STATE_COLORS: dict[FocusState, tuple[int, int, int]] = {
+    FocusState.FOCUSED: GREEN,
+    FocusState.DISTRACTED: AMBER,
+    FocusState.DROWSY: (60, 110, 240),
+    FocusState.PHONE_DETECTED: RED,
+    FocusState.NO_FACE: GRAY,
+}
+
+_FONT = cv2.FONT_HERSHEY_SIMPLEX
+
+
+@lru_cache(maxsize=1)
+def _connections() -> dict[str, list[tuple[int, int]]]:
+    """Landmark connection lists, loaded once (it imports MediaPipe)."""
+    return face_connections()
+
+
+def put_text(
+    frame: np.ndarray,
+    text: str,
+    origin: tuple[int, int],
+    scale: float = 0.55,
+    color: tuple[int, int, int] = WHITE,
+    thickness: int = 1,
+) -> None:
+    """Draw text with a dark outline so it stays readable on any background."""
+    cv2.putText(frame, text, origin, _FONT, scale, BLACK, thickness + 2, cv2.LINE_AA)
+    cv2.putText(frame, text, origin, _FONT, scale, color, thickness, cv2.LINE_AA)
+
+
+def draw_face_landmarks(frame: np.ndarray, landmarks: FaceLandmarks, eyes_closed: bool = False) -> np.ndarray:
+    """Draw the face oval, brows, eyes, irises, lips and the six EAR points of each eye."""
+    points = landmarks.pixel_xy.astype(np.int32)
+    eye_color = RED if eyes_closed else GREEN
+
+    styles = {
+        "oval": (DIM_GREEN, 1),
+        "left_brow": (DIM_GREEN, 1),
+        "right_brow": (DIM_GREEN, 1),
+        "lips": (DIM_GREEN, 1),
+        "nose": (DIM_GREEN, 1),
+        "left_eye": (eye_color, 2),
+        "right_eye": (eye_color, 2),
+        "left_iris": (WHITE, 1),
+        "right_iris": (WHITE, 1),
+    }
+    for name, connections in _connections().items():
+        color, thickness = styles[name]
+        segments = [points[[start, end]] for start, end in connections]
+        cv2.polylines(frame, segments, isClosed=False, color=color, thickness=thickness, lineType=cv2.LINE_AA)
+
+    for index in (*LEFT_EYE_EAR_INDICES, *RIGHT_EYE_EAR_INDICES):
+        cv2.circle(frame, tuple(points[index]), 2, eye_color, -1, cv2.LINE_AA)
+    return frame
+
+
+def draw_phone_boxes(frame: np.ndarray, phone: PhoneStatus) -> np.ndarray:
+    """Draw phone boxes with confidence: red once confirmed, amber while still a candidate."""
+    color, label = (RED, "PHONE") if phone.confirmed else (AMBER, "phone?")
+    for box in phone.boxes:
+        cv2.rectangle(frame, (box.x1, box.y1), (box.x2, box.y2), color, 3 if phone.confirmed else 2)
+        put_text(frame, f"{label} {box.confidence:.2f}", (box.x1, max(16, box.y1 - 8)), 0.6, color, 2)
+    return frame
+
+
+def draw_hands(frame: np.ndarray, hands: HandsStatus) -> np.ndarray:
+    """Draw each hand's skeleton (21 landmarks and their connections); fingertips get a larger dot."""
+    for hand in hands.hands:
+        points = hand.pixel_xy.astype(np.int32)
+        segments = [points[[start, end]] for start, end in hand_connections()]
+        cv2.polylines(frame, segments, isClosed=False, color=SKY, thickness=2, lineType=cv2.LINE_AA)
+        for index, point in enumerate(points):
+            radius = 4 if index in FINGERTIP_INDICES else 2
+            cv2.circle(frame, (int(point[0]), int(point[1])), radius, WHITE if radius == 4 else SKY, -1, cv2.LINE_AA)
+    return frame
+
+
+def _object_label(obj: RecognizedObject) -> str:
+    word = ASSOCIATION_WORDS[obj.association]
+    text = f"{obj.display_name} {obj.confidence:.0%}"
+    return f"{text} - {word}" if word and obj.confirmed else text
+
+
+def draw_objects(frame: np.ndarray, recognition: RecognitionStatus) -> np.ndarray:
+    """Draw recognised objects: name, confidence and how they relate to the hand.
+
+    Green = held, amber = near the hand, light blue = seen on its own, gray = unknown or still
+    being confirmed.  The label sits *below* the box so it never collides with the red phone label.
+    """
+    height, width = frame.shape[:2]
+    for obj in (*recognition.candidates, *recognition.objects):
+        x1, y1, x2, y2 = obj.box
+        x1, y1, x2, y2 = x1 - 3, y1 - 3, x2 + 3, y2 + 3  # keep clear of the phone box drawn on the same object
+        if not obj.confirmed:
+            color, thickness = GRAY, 1
+        elif obj.is_unknown:
+            color, thickness = GRAY, 2
+        else:
+            color, thickness = ASSOCIATION_COLORS[obj.association], 2
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
+        label = _object_label(obj) if obj.confirmed else f"{obj.display_name}? {obj.confidence:.0%}"
+        y = y2 + 18 if y2 + 24 < height else max(16, y2 - 8)
+        put_text(frame, label, (max(4, min(x1, width - 200)), y), 0.55, color, 2)
+    return frame
+
+
+def draw_status_banner(frame: np.ndarray, snapshot: FocusSnapshot, fps: float | None = None) -> np.ndarray:
+    """Draw the state chip (top-left) plus a few live numbers beneath it."""
+    color = STATE_COLORS[snapshot.state]
+    label = snapshot.state.value
+    (text_w, text_h), baseline = cv2.getTextSize(label, _FONT, 0.8, 2)
+    cv2.rectangle(frame, (10, 10), (10 + text_w + 24, 10 + text_h + baseline + 14), color, -1)
+    cv2.putText(frame, label, (22, 10 + text_h + 7), _FONT, 0.8, BLACK, 2, cv2.LINE_AA)
+
+    lines: list[str] = []
+    if snapshot.eyes.ear is not None:
+        lines.append(f"EAR {snapshot.eyes.ear:.2f}   blinks {snapshot.eyes.blink_count}")
+    if snapshot.attention.yaw is not None and snapshot.attention.pitch is not None:
+        lines.append(f"head yaw {snapshot.attention.yaw:+.0f}  pitch {snapshot.attention.pitch:+.0f}")
+    recognition = snapshot.recognition
+    if recognition.hands.enabled:
+        lines.append(f"hands {recognition.hands.count}")
+    if recognition.primary is not None:
+        lines.append(f"object: {recognition.primary.display_name} ({ASSOCIATION_WORDS[recognition.primary.association] or 'seen'})")
+    if fps is not None:
+        lines.append(f"{fps:.0f} FPS")
+    y = 10 + text_h + baseline + 38
+    for line in lines:
+        put_text(frame, line, (12, y), 0.5)
+        y += 20
+
+    message, message_color = None, GREEN
+    if snapshot.attention.calibrating:
+        message = "Calibrating - look at your screen"
+    elif snapshot.attention.calibration_failed:
+        message, message_color = "Calibration skipped - press C while looking at your screen", AMBER
+    if message:
+        height, width = frame.shape[:2]
+        (msg_w, _), _ = cv2.getTextSize(message, _FONT, 0.6, 2)
+        put_text(frame, message, (max(8, (width - msg_w) // 2), height - 24), 0.6, message_color, 2)
+    return frame
+
+
+def draw_overlay(
+    frame: np.ndarray,
+    snapshot: FocusSnapshot,
+    fps: float | None = None,
+    draw_landmarks: bool = True,
+    show_hands: bool = True,
+) -> np.ndarray:
+    """Draw everything for one frame and return it.
+
+    Args:
+        frame: BGR frame to draw on (modified in place).
+        snapshot: Engine result for this frame.
+        fps: Optional measured frames per second to show.
+        draw_landmarks: Draw the face mesh (set False for a cleaner picture).
+        show_hands: Draw the hand skeletons (the object boxes are always drawn).
+    """
+    if draw_landmarks and snapshot.landmarks is not None:
+        draw_face_landmarks(frame, snapshot.landmarks, eyes_closed=snapshot.eyes.eyes_closed)
+    if show_hands:
+        draw_hands(frame, snapshot.recognition.hands)
+    draw_objects(frame, snapshot.recognition)
+    draw_phone_boxes(frame, snapshot.phone)
+    draw_status_banner(frame, snapshot, fps)
+    return frame

@@ -1,0 +1,26 @@
+# Smart Desk Focus Assistant - Python dependencies
+#
+# Tested on Python 3.12 (Windows 10). Python 3.10+ is expected to work.
+# The ranges start at the versions the project was developed and tested with and stop before
+# the next major release, so a future breaking change cannot silently arrive.
+#
+# Install (inside an activated virtual environment):
+#     pip install -r requirements.txt
+
+# --- Computer vision -----------------------------------------------------------------------
+mediapipe>=1.4,<2          # Face Landmarker (Tasks API). Installs opencv-contrib-python as well.
+opencv-python>=5.1,<6      # cv2: webcam capture and drawing (YOLO also requires this package)
+numpy>=2.0,<3
+
+# --- Phone detection -----------------------------------------------------------------------
+ultralytics>=8.4,<9        # YOLOv8. Also installs PyTorch (a CPU build on Windows, ~200 MB).
+
+# --- Voice alerts --------------------------------------------------------------------------
+pyttsx3>=2.90,<3           # Offline text-to-speech (uses Windows SAPI5; no internet or API key)
+
+# --- Dashboard -----------------------------------------------------------------------------
+streamlit>=1.68,<2         # The dashboard uses st.grid, st.skeleton and st.echarts_chart
+pandas>=2.0                # Used for the dashboard chart (Streamlit installs it anyway)
+
+# --- Tests ---------------------------------------------------------------------------------
+pytest>=8,<10

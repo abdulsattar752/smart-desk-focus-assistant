@@ -1,0 +1,43 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local configuration and secrets (copy .env.example to .env)
+.env
+.streamlit/secrets.toml
+
+# Downloaded model weights - fetched automatically on first run
+models/*
+!models/.gitkeep
+
+# Logs and session summaries stay on your machine
+logs/*
+!logs/.gitkeep
+
+# Personal footage and snapshots never belong in git: manual recordings/screenshots, the detection
+# activity folder (object snapshots + metadata), and video files of any kind anywhere in the project.
+# (A deliberate demo video can still be added with `git add -f`.)
+recordings/
+captures/
+screenshots/
+activity/
+*.webm
+*.mp4
+*.mkv
+*.avi
+*.mov
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

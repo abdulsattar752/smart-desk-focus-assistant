@@ -1,0 +1,41 @@
+# Streamlit configuration for the Smart Desk Focus Assistant dashboard.
+# Dark theme with green accents.  Colours live here (not in CSS) so every widget follows them.
+
+[theme]
+base = "dark"
+# Primary buttons carry white text, so the primary colour is dark enough for AA contrast (5:1).
+primaryColor = "#15803d"
+backgroundColor = "#0b1210"
+secondaryBackgroundColor = "#121c19"
+textColor = "#e8f1ed"
+borderColor = "#27382f"
+linkColor = "#4ade80"
+# Bright green for ":green[...]" text and status icons on the dark background.
+greenColor = "#22c55e"
+greenTextColor = "#4ade80"
+baseRadius = "10px"
+paddingTop = "2.5rem"
+paddingBottom = "2rem"
+metricValueFontSize = "2rem"
+metricValueFontWeight = 650
+# Order matches the "time in each state" chart:
+# focused, distracted, drowsy, phone detected, no face.
+chartCategoricalColors = ["#22c55e", "#f59e0b", "#f97316", "#ef4444", "#9ca3af"]
+
+[server]
+# Privacy: serve the dashboard to this computer only. Streamlit's default is to listen on every network
+# interface, which would let other devices on the same Wi-Fi open the page and see the live webcam preview.
+address = "127.0.0.1"
+
+[runner]
+# By default Streamlit runs a full garbage collection after EVERY script run.  This dashboard refreshes
+# its live fragments several times per second, and with PyTorch/MediaPipe loaded each collection walks
+# a very large heap (measured: >50% of the server's CPU time).  Python's normal automatic GC is enough.
+postScriptGC = false
+
+[browser]
+# Privacy: do not send anonymous usage statistics to Streamlit.
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
