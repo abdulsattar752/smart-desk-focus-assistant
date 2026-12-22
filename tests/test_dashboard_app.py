@@ -89,6 +89,7 @@ class TestIdle:
                 "Phone detection",
                 "Hand tracking",
                 "Object recognition",
+                "Open vocabulary (other objects)",
             ]
         )
         assert len(at.slider) == 14

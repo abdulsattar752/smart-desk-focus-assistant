@@ -331,15 +331,39 @@ class TestLifecycle:
         engine.close()
         assert ov.closed
 
-    def test_new_settings_reach_the_client_and_forget_old_evidence_when_switched_off(self) -> None:
+    def test_switching_it_off_stops_the_model_process_and_forgets_old_evidence(self) -> None:
         engine, _, _, ov, run = make_ov_engine()
         for _ in range(2):
             status = cycle(run, ov, ("pen", 0.80, REGION_FINGERTIP_BOX))
         assert status.primary is not None
-        off = engine._settings.updated("openvocab", enabled=False)
-        engine.apply_settings(off)
-        assert ov.configs[-1].enabled is False
+        engine.apply_settings(engine._settings.updated("openvocab", enabled=False))
+        assert ov.closed, "the ~1 GB model process is not kept around while it cannot be used"
         assert run.see().primary is None
+
+    def test_new_thresholds_reach_a_running_client(self) -> None:
+        engine, _, _, ov, _ = make_ov_engine()
+        engine.apply_settings(engine._settings.updated("openvocab", name_confidence=0.55))
+        assert ov.configs[-1].name_confidence == 0.55 and not ov.closed
+
+    @pytest.mark.parametrize("section", ["hands", "objects"])
+    def test_switching_hands_or_objects_off_stops_the_model_process(self, section: str) -> None:
+        engine, _, _, ov, _ = make_ov_engine()
+        engine.apply_settings(engine._settings.updated(section, enabled=False))
+        assert ov.closed
+
+    def test_switching_the_feature_back_on_starts_a_new_process(self) -> None:
+        engine, _, _, ov, _ = make_ov_engine()
+        engine.apply_settings(engine._settings.updated("hands", enabled=False))
+        assert ov.closed and engine._ov is None
+        engine.apply_settings(engine._settings.updated("hands", enabled=True))
+        assert engine._ov is not None and engine._ov is not ov
+
+    @pytest.mark.parametrize("section", ["hands", "objects"])
+    def test_the_model_is_not_even_started_while_it_could_not_be_used(self, section: str) -> None:
+        settings = Settings().updated(section, enabled=False)
+        ov = FakeOpenVocab()
+        RecognitionEngine(settings, hand_tracker=None, openvocab=ov).load()  # type: ignore[arg-type]
+        assert not ov.started
 
     def test_reset_forgets_open_vocabulary_evidence(self) -> None:
         engine, _, _, ov, run = make_ov_engine()

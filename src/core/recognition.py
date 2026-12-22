@@ -363,9 +363,14 @@ class RecognitionEngine:
         self._ensure_openvocab()
         return warnings
 
+    def _openvocab_wanted(self) -> bool:
+        """The model is only useful (and only worth ~1 GB of memory) while hands *and* objects are being tracked."""
+        s = self._settings
+        return s.openvocab.enabled and s.objects.enabled and s.hands.enabled and not self._hands_failed
+
     def _ensure_openvocab(self) -> None:
-        """Start the model process (in the background) if open-vocabulary recognition is switched on."""
-        if not self._settings.openvocab.enabled:
+        """Start the model process (in the background) if open-vocabulary recognition can be used."""
+        if not self._openvocab_wanted():
             return
         if self._ov is None:
             self._ov = OpenVocabClient(self._settings.openvocab)
@@ -406,11 +411,14 @@ class RecognitionEngine:
             self._ov_tracker.reset()
         ov = settings.openvocab
         self._ov_tracker.update_config(ov.confirm_results, ov.clear_results)
-        if self._ov is not None:
+        if not self._openvocab_wanted():
+            self._ov_tracker.reset()
+            client, self._ov = self._ov, None
+            if client is not None:
+                client.close()  # frees the model's memory; switching the features back on starts it again
+        elif self._ov is not None:
             self._ov.apply_config(ov)
-            if not ov.enabled:
-                self._ov_tracker.reset()
-        elif ov.enabled:
+        else:
             self._ensure_openvocab()
 
     # ------------------------------------------------------------------ #

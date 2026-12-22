@@ -15,6 +15,12 @@ numpy>=2.0,<3
 # --- Phone detection -----------------------------------------------------------------------
 ultralytics>=8.4,<9        # YOLOv8. Also installs PyTorch (a CPU build on Windows, ~200 MB).
 
+# --- Open-vocabulary object recognition (optional; names objects beyond YOLO's 80 classes) ---
+# Runs OWL-ViT (Apache-2.0) in a separate background process. Needs PyTorch (installed with ultralytics above).
+# The first start downloads the model once (~600 MB) into models/huggingface; turn it off with OPENVOCAB_ENABLED=false.
+# Tested with transformers 5.27.
+transformers>=5,<6
+
 # --- Voice alerts --------------------------------------------------------------------------
 pyttsx3>=2.90,<3           # Offline text-to-speech (uses Windows SAPI5; no internet or API key)
 

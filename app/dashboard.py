@@ -67,6 +67,7 @@ from app.view_models import (  # noqa: E402
     last_capture_line,
     recent_event_lines,
     recognition_badges,
+    recognition_note,
     record_caption,
     settings_from_controls,
     sliders_for,
@@ -424,11 +425,7 @@ def render_recognition(settings: Settings, state: WorkerState) -> None:
             st.markdown(f"**:{tile.color}[{tile.icon} {tile.value}]**")
             st.caption(tile.detail)
 
-    st.caption(
-        "Only everyday objects from YOLOv8's 80 COCO classes can be named; anything else is not recognised "
-        "and a low-confidence object in your hand is shown as *Unknown Object*. \u201cHolding\u201d is estimated "
-        "from where your fingertips are in the image, not measured."
-    )
+    st.caption(recognition_note(result.snapshot, settings))
 
 
 def recognition_view(settings: Settings) -> None:
@@ -873,8 +870,14 @@ def render_settings(base: Settings) -> None:
         st.toggle(
             "Object recognition",
             key="objects_enabled",
-            help="Names everyday objects (phone, bottle, book, cup, ...) with YOLOv8. Only the 80 COCO classes "
-            "can be named; anything else is not recognised.",
+            help="Names everyday objects (phone, bottle, book, cup, ...) with YOLOv8, which knows 80 classes.",
+        )
+        st.toggle(
+            "Open vocabulary (other objects)",
+            key="openvocab_enabled",
+            help="A second model that tries to name objects outside YOLOv8's 80 classes while they are in your "
+            "hand. It runs in the background, needs about 1 GB of memory and a one-time ~600 MB download, and "
+            "its names are guesses: uncertain ones are marked with \u201c?\u201d. Needs hand tracking.",
         )
     with thresholds:
         with st.expander("Focus thresholds", icon=":material/tune:"):
@@ -914,9 +917,12 @@ def render_footer() -> None:
 - **Phone:** a YOLOv8 model looks for a phone in the frame about three times per second and the phone must
   be seen several times in a row. It means *a phone is visible*, not that you are using it.
 - **Hands and objects:** MediaPipe Hand Landmarker tracks up to two hands (21 points each). The same YOLOv8
-  model names everyday objects from its 80 COCO classes. An object counts as *held* only when several
-  fingertips lie inside its box and it is about hand-sized; *near* means the boxes touch or almost touch.
-  A hand covering an object, or an object YOLO was not trained on, will be missed.
+  model names everyday objects from its 80 COCO classes. An optional second model (OWL-ViT, running in a
+  separate background process) tries to name other objects in your hand, once every second or so. Its
+  scores are not probabilities, so a name is only used when it clearly beats the alternatives, a name that
+  is not certain is marked "?", and an object it cannot name is shown as *Unknown Object* instead of a
+  made-up name. An object counts as *held* only when several fingertips lie inside its box and it is about
+  hand-sized; *near* means the boxes touch or almost touch. A hand covering an object will be missed.
 - **Gallery:** a picture is saved when a new object appears in your hand, as a crop around the hand and
   the object. Each entry stores the name, time, confidence and whether it was in your hand. Delete them any
   time; they never leave this computer.

@@ -21,6 +21,7 @@ from src.core.activity import ActivityRecord
 from src.core.focus_engine import FocusSnapshot, FocusState
 from src.core.session_manager import SessionEvent, SessionStats
 from src.detection.hand_object import Association
+from src.detection.openvocab_client import STATE_DOWNLOADING, STATE_ERROR, STATE_LOADING, STATE_READY, STATE_STARTING
 from src.utils.config import Settings
 
 # --------------------------------------------------------------------------- #
@@ -231,7 +232,12 @@ def _object_tile(snapshot: FocusSnapshot, settings: Settings) -> StatusTile:
     if rec.primary is not None:
         color = "orange" if rec.primary.is_unknown else "green"
         extra = f" +{len(rec.objects) - 1} more" if len(rec.objects) > 1 else ""
-        detail = "Low confidence: name not shown" if rec.primary.is_unknown else f"COCO class: {rec.primary.label}"
+        if rec.primary.is_unknown:
+            detail = "Low confidence: name not shown"
+        elif rec.primary.source == "openvocab":
+            detail = "Open-vocabulary guess" if rec.primary.uncertain else "Open-vocabulary name"
+        else:
+            detail = f"COCO class: {rec.primary.label}"
         return StatusTile("Detected object", rec.primary.display_name, detail + extra, color, icon)
     if rec.candidates:
         best = rec.candidates[0]
@@ -379,6 +385,48 @@ class AiStatusItem:
     name: str
     state: str
     color: str
+    detail: str = ""
+
+
+def openvocab_status(snapshot: FocusSnapshot, settings: Settings) -> AiStatusItem:
+    """The state of the optional "any object" model (it loads in the background and may need a download)."""
+    name = "Open vocabulary"
+    if not settings.openvocab.enabled:
+        return AiStatusItem(name, "off", "gray", "Switched off: only the 80 YOLO classes can be named.")
+    if not (settings.objects.enabled and settings.hands.enabled):
+        return AiStatusItem(name, "off", "gray", "Needs hand tracking and object recognition.")
+    info = snapshot.recognition.openvocab
+    if info.state == STATE_READY:
+        return AiStatusItem(name, "ready", "green", info.detail)
+    if info.state == STATE_DOWNLOADING:
+        return AiStatusItem(name, "downloading", "orange", info.detail)
+    if info.state in (STATE_STARTING, STATE_LOADING):
+        return AiStatusItem(name, "loading", "orange", info.detail)
+    if info.state == STATE_ERROR:
+        return AiStatusItem(name, "unavailable", "red", info.detail)
+    return AiStatusItem(name, "waiting", "gray", "")
+
+
+def recognition_note(snapshot: FocusSnapshot, settings: Settings) -> str:
+    """The honesty note under the recognition tiles: what can and cannot be named right now."""
+    state = openvocab_status(snapshot, settings).state
+    if state == "ready":
+        names = (
+            "YOLOv8 names the 80 COCO classes (phone, bottle, cup, book ...). A second model can also guess other "
+            "objects in your hand; a name followed by \u201c?\u201d is such a guess, not a certainty."
+        )
+    elif state in ("loading", "downloading"):
+        names = (
+            "YOLOv8 names the 80 COCO classes. The second model for other objects is still "
+            + ("downloading (one time only)" if state == "downloading" else "loading")
+            + ", so until it is ready only those 80 classes can be named."
+        )
+    else:
+        names = "Only the 80 COCO classes of YOLOv8 can be named right now; the second model for other objects is not running."
+    return (
+        names + " Anything that cannot be named confidently is shown as *Unknown Object*. "
+        "\u201cHolding\u201d is estimated from where your fingertips are in the image, not measured."
+    )
 
 
 def ai_status_items(snapshot: FocusSnapshot, settings: Settings, voice_available: bool) -> tuple[AiStatusItem, ...]:
@@ -399,6 +447,7 @@ def ai_status_items(snapshot: FocusSnapshot, settings: Settings, voice_available
         items.append(AiStatusItem("Objects", "unavailable", "red"))
     else:
         items.append(AiStatusItem("Objects", "ready", "green"))
+    items.append(openvocab_status(snapshot, settings))
 
     if not settings.assistant.voice_enabled and not settings.alerts.enabled:
         items.append(AiStatusItem("Voice", "off", "gray"))
@@ -530,6 +579,7 @@ CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "phone_enabled": ("phone", "enabled"),
     "hands_enabled": ("hands", "enabled"),
     "objects_enabled": ("objects", "enabled"),
+    "openvocab_enabled": ("openvocab", "enabled"),
     "assistant_voice_enabled": ("assistant", "voice_enabled"),
     "user_name": ("assistant", "user_name"),
     "speech_rate": ("alerts", "speech_rate"),
