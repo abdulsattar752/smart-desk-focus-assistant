@@ -24,6 +24,7 @@ from src.utils.drawing import (
     draw_objects,
     draw_status_banner,
     draw_viewfinder,
+    frame_scale,
 )
 from tests import dashboard_fakes as fakes
 from tests.helpers import make_hand
@@ -199,3 +200,63 @@ class TestViewfinder:
         frame = draw_status_banner(blank(), fakes.make_snapshot(FocusState.PHONE_DETECTED))
         chip = frame[12:40, 12:60].reshape(-1, 3)
         assert (chip == RED).all(axis=1).mean() > 0.3
+
+
+# --------------------------------------------------------------------------- #
+# HD pictures: everything drawn on the picture grows with it
+# --------------------------------------------------------------------------- #
+def blank_hd() -> np.ndarray:
+    return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+
+def filled_rows(frame: np.ndarray, color: tuple, column: int) -> int:
+    """How many rows of one pixel column have exactly ``color`` (the height of a solid chip)."""
+    return int((frame[:, column] == color).all(axis=1).sum())
+
+
+class TestHdScaling:
+    @pytest.mark.parametrize("width, expected", [(160, 1.0), (320, 1.0), (640, 1.0), (1280, 2.0), (1920, 3.0)])
+    def test_the_scale_is_one_up_to_640_pixels_then_follows_the_width(self, width: int, expected: float) -> None:
+        assert frame_scale(np.zeros((10, width, 3), dtype=np.uint8)) == expected
+
+    def test_a_label_chip_is_twice_as_tall_on_an_hd_picture(self) -> None:
+        small = draw_objects(blank(), status(obj(association=Association.HELD)))
+        big = draw_objects(blank_hd(), status(obj(association=Association.HELD, box=(400, 300, 600, 500))))
+        # count only below the box's bottom edge (253 px, or 506 px at HD) so the box line is not mixed in
+        small_height = int((small[258:, 205] == GREEN).all(axis=1).sum())
+        big_height = int((big[512:, 405] == GREEN).all(axis=1).sum())
+        assert small_height >= 10
+        assert 1.7 <= big_height / small_height <= 2.4
+
+    def test_box_lines_and_hand_dots_are_thicker_on_an_hd_picture(self) -> None:
+        small = draw_objects(blank(), status(obj(association=Association.HELD)))
+        big = draw_objects(blank_hd(), status(obj(association=Association.HELD, box=(400, 300, 600, 500))))
+        assert filled_rows(small, GREEN, 250) >= 2
+        # the box's top edge is a horizontal run: its thickness is the count of GREEN rows in a column through it
+        top_edge_small = int((small[100:180, 250] == GREEN).all(axis=1).sum())
+        top_edge_big = int((big[250:350, 500] == GREEN).all(axis=1).sum())
+        assert top_edge_big >= 2 * top_edge_small - 1
+
+    def test_the_viewfinder_arms_and_the_status_chip_grow_with_the_picture(self) -> None:
+        small = draw_viewfinder(blank(), GREEN)
+        big = draw_viewfinder(blank_hd(), GREEN)
+        arm_small = int((small[6, :200] == GREEN).all(axis=1).sum())
+        arm_big = int((big[12, :400] == GREEN).all(axis=1).sum())
+        assert arm_small >= 28 and arm_big >= 2 * arm_small - 6
+
+        banner_small = draw_status_banner(blank(), fakes.make_snapshot(FocusState.FOCUSED))
+        banner_big = draw_status_banner(blank_hd(), fakes.make_snapshot(FocusState.FOCUSED))
+        assert filled_rows(banner_big, GREEN, 60) >= 1.7 * filled_rows(banner_small, GREEN, 30)
+
+    def test_text_is_the_same_size_on_screen_so_it_covers_twice_the_pixels_each_way(self) -> None:
+        small = draw_status_banner(blank(), fakes.make_snapshot(FocusState.FOCUSED), fps=14.0)
+        big = draw_status_banner(blank_hd(), fakes.make_snapshot(FocusState.FOCUSED), fps=14.0)
+        rows_small = np.flatnonzero(small[80:260, :300].any(axis=(1, 2)))
+        rows_big = np.flatnonzero(big[160:520, :600].any(axis=(1, 2)))
+        assert (rows_big.max() - rows_big.min()) >= 1.7 * (rows_small.max() - rows_small.min())
+
+    def test_640_wide_pictures_are_drawn_exactly_as_before(self) -> None:
+        # the scale factor is exactly 1.0 here, so the pixel sizes are the original numbers
+        assert frame_scale(blank()) == 1.0
+        frame = draw_objects(blank(), status(obj(association=Association.HELD)))
+        assert tuple(int(v) for v in frame[147, 250]) == GREEN  # the box's top edge, padded by 3 px

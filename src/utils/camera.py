@@ -76,6 +76,10 @@ class Camera:
                 failures.append(f"{backend_name}: could not open device {self._config.index}")
                 continue
 
+            if self._config.width >= 1280:
+                # HD over USB 2 only reaches 30 fps as Motion-JPEG (raw YUY2 is limited to about 10 fps), so ask for it
+                # first.  A driver that does not offer it keeps its own format; nothing else changes.
+                capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self._config.width)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self._config.height)
             capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # prefer fresh frames over queued ones

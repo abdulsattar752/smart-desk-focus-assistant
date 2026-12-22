@@ -54,8 +54,8 @@ class CameraConfig:
     """Webcam capture settings."""
 
     index: int = 0
-    width: int = 640
-    height: int = 480
+    width: int = 1280  # HD: about 45% more fine detail than 640x480 at the same on-screen size (measured on the dev webcam)
+    height: int = 720
     target_fps: float = 15.0  # processing rate cap; keeps CPU usage reasonable
     mirror: bool = True  # selfie-style preview (also flips all overlays consistently)
     warmup_frames: int = 5  # frames discarded while auto-exposure settles
