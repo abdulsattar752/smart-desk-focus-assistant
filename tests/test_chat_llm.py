@@ -38,6 +38,12 @@ class FakeOllama:
             def do_POST(self) -> None:  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.requests.append(("POST", self.path, body))
+                # Like the real server: a plain name means ":latest", and a model that is not installed is a 404.
+                installed = {name if ":" in name else name + ":latest" for name in owner.models}
+                asked = str(body.get("model", ""))
+                if (asked if ":" in asked else asked + ":latest") not in installed:
+                    self._send(404, json.dumps({"error": f"model '{asked}' not found"}).encode())
+                    return
                 if owner.delay:
                     import time
 
@@ -80,6 +86,27 @@ class TestStatus:
             finally:
                 fake.close()
 
+    def test_the_status_names_the_installed_model(self, server: FakeOllama) -> None:
+        assert "llama3.2:3b" in client_for(server, llm_model="llama3.2").status().detail
+
+    @pytest.mark.parametrize(
+        ("installed", "wanted", "expected"),
+        [
+            (["llama3.2:3b"], "llama3.2", "llama3.2:3b"),
+            (["llama3.2:3b", "llama3.2:latest"], "llama3.2", "llama3.2:latest"),
+            (["llama3.2:3b", "llama3.2:1b"], "llama3.2", "llama3.2:1b"),
+            (["llama3.2:3b"], "llama3.2:3b", "llama3.2:3b"),
+            (["llama3.2:3b"], "llama3.2:1b", None),
+            (["llama3.2:3b"], "llama3", None),
+            (["hf.co/user/model:Q4_K_M"], "hf.co/user/model", "hf.co/user/model:Q4_K_M"),
+            ([], "llama3.2", None),
+        ],
+    )
+    def test_a_model_name_is_resolved_to_an_installed_tag(self, installed, wanted, expected) -> None:
+        from src.chat.llm import resolve_model
+
+        assert resolve_model(installed, wanted) == expected
+
     def test_a_different_model_is_reported_with_the_command_to_get_it(self) -> None:
         fake = FakeOllama(models=("mistral:7b",))
         try:
@@ -110,12 +137,34 @@ class TestStatus:
 
 
 class TestComplete:
+    def test_asking_a_model_that_is_not_installed_is_an_error_before_any_chat_request(self) -> None:
+        fake = FakeOllama(models=("mistral:7b",))
+        try:
+            with pytest.raises(LlmError, match="no model called llama3.2"):
+                client_for(fake).complete("s", [], "q")
+            assert [r for r in fake.requests if r[0] == "POST"] == []
+        finally:
+            fake.close()
+
+    def test_a_failed_request_makes_the_next_status_look_again(self) -> None:
+        fake = FakeOllama()
+        try:
+            client = client_for(fake)
+            assert client.status().ready
+            fake.models = ["mistral:7b"]  # the model was removed while the app ran
+            with pytest.raises(LlmError):
+                client.complete("s", [], "q")
+            assert client.status().kind == "no_model"
+        finally:
+            fake.close()
+
     def test_it_sends_the_facts_the_history_and_the_question(self, server: FakeOllama) -> None:
         reply = client_for(server).complete("SYSTEM TEXT", [("hi", "hello")], "should I take a break?")
         assert reply == "Take a short walk."
         method, path, body = server.requests[-1]
         assert (method, path) == ("POST", "/api/chat")
-        assert body["model"] == "llama3.2" and body["stream"] is False
+        assert body["model"] == "llama3.2:3b", "the installed tag is sent, not the plain name Ollama would read as :latest"
+        assert body["stream"] is False
         assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "user"]
         assert body["messages"][0]["content"] == "SYSTEM TEXT" and body["messages"][-1]["content"] == "should I take a break?"
 
