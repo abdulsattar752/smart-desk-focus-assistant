@@ -35,7 +35,7 @@ MonitoringPipeline.step()                              src/core/pipeline.py
  │   ├─ ObjectAnnouncer.propose()   pure: "should something be said now, and what?"   src/alerts/announcer.py
  │   ├─ VoiceAlertManager.say()     queue it on the existing speech thread (False if that thread is busy)
  │   └─ ObjectAnnouncer.commit()    only when say() returned True, so a busy engine never loses a sentence
- └─ draw_overlay()              mesh, hand skeletons, object boxes, status banner   src/utils/drawing.py
+ └─ draw_overlay()              mesh, hand skeletons, object boxes, status banner, viewfinder corners   src/utils/drawing.py
         └─► FrameResult(frame, snapshot, stats, fps, last_alert, voice_available, last_announcement)
 ```
 

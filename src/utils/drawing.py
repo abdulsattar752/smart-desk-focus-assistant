@@ -20,16 +20,18 @@ from src.detection.hand_object import Association
 from src.detection.hand_tracking import FINGERTIP_INDICES, hand_connections
 from src.detection.phone_detection import PhoneStatus
 
-# BGR colours (OpenCV order).  GREEN matches the dashboard's accent colour.
-GREEN = (94, 197, 34)
-DIM_GREEN = (70, 120, 50)
-RED = (68, 68, 239)
-AMBER = (11, 158, 245)
-GRAY = (160, 160, 160)
+# BGR colours (OpenCV order).  They are the dashboard theme's colours (.streamlit/config.toml, "hacker terminal"
+# palette), so the video and the page match; tests/test_drawing.py keeps the two in step.
+GREEN = (65, 255, 0)  # #00ff41 neon green: face, held objects, "focused"
+DIM_GREEN = (46, 143, 15)  # #0f8f2e the quiet face-mesh lines
+RED = (92, 59, 255)  # #ff3b5c phone
+AMBER = (46, 176, 255)  # #ffb02e distracted, near a hand
+ORANGE = (61, 122, 255)  # #ff7a3d drowsy
+GRAY = (150, 163, 138)  # #8aa396 no face, still confirming
 WHITE = (245, 245, 245)
 BLACK = (0, 0, 0)
-SKY = (235, 190, 60)  # hands (a light blue, clearly different from the green face mesh)
-VIOLET = (214, 96, 190)  # unknown objects: unlike every other colour on screen (gray means "still confirming")
+SKY = (255, 230, 46)  # #2ee6ff cyan: hands (clearly different from the green face mesh)
+VIOLET = (255, 107, 217)  # #d96bff unknown objects: unlike every other colour on screen (gray means "still confirming")
 
 ASSOCIATION_COLORS: dict[Association, tuple[int, int, int]] = {
     Association.HELD: GREEN,
@@ -45,7 +47,7 @@ ASSOCIATION_WORDS: dict[Association, str] = {
 STATE_COLORS: dict[FocusState, tuple[int, int, int]] = {
     FocusState.FOCUSED: GREEN,
     FocusState.DISTRACTED: AMBER,
-    FocusState.DROWSY: (60, 110, 240),
+    FocusState.DROWSY: ORANGE,
     FocusState.PHONE_DETECTED: RED,
     FocusState.NO_FACE: GRAY,
 }
@@ -171,9 +173,24 @@ def draw_objects(frame: np.ndarray, recognition: RecognitionStatus) -> np.ndarra
     return frame
 
 
+def draw_viewfinder(frame: np.ndarray, color: tuple[int, int, int]) -> np.ndarray:
+    """Four corner brackets in ``color``, like a camera viewfinder (they only touch the edge of the picture)."""
+    height, width = frame.shape[:2]
+    arm = min(32, width // 6, height // 6)
+    if arm < 8:  # a thumbnail: no room for a frame
+        return frame
+    inset = 6
+    for step_x, x in ((1, inset), (-1, width - 1 - inset)):
+        for step_y, y in ((1, inset), (-1, height - 1 - inset)):
+            cv2.line(frame, (x, y), (x + step_x * arm, y), color, 2, cv2.LINE_AA)
+            cv2.line(frame, (x, y), (x, y + step_y * arm), color, 2, cv2.LINE_AA)
+    return frame
+
+
 def draw_status_banner(frame: np.ndarray, snapshot: FocusSnapshot, fps: float | None = None) -> np.ndarray:
-    """Draw the state chip (top-left) plus a few live numbers beneath it."""
+    """Draw the state chip (top-left) plus a few live numbers beneath it, and the viewfinder corners."""
     color = STATE_COLORS[snapshot.state]
+    draw_viewfinder(frame, color)
     label = snapshot.state.value
     (text_w, text_h), baseline = cv2.getTextSize(label, _FONT, 0.8, 2)
     cv2.rectangle(frame, (10, 10), (10 + text_w + 24, 10 + text_h + baseline + 14), color, -1)

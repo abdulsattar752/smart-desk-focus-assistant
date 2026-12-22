@@ -20,6 +20,7 @@ from src.detection.attention import HeadPose
 from src.detection.phone_detection import PhoneStatus
 from src.utils.camera import CameraError
 from src.utils.config import Settings
+from src.utils.drawing import GREEN
 from tests.helpers import FakeClock, FakeRecognition, StubYolo, held_status, make_landmarks
 
 
@@ -635,7 +636,7 @@ class TestVoiceAssistantFlow:
         recognition.status = held_status("cup", box=(300, 200, 400, 300))
         with_cup = run_steps(pipeline, 0.2).frame
         # the green "held" rectangle is padded by 3 px, so its top-left corner is at (297, 197)
-        assert tuple(with_cup[197, 350]) == (94, 197, 34) and tuple(empty[197, 350]) == (0, 0, 0)
+        assert tuple(with_cup[197, 350]) == GREEN and tuple(empty[197, 350]) == (0, 0, 0)
 
 
 # --------------------------------------------------------------------------- #

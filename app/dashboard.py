@@ -428,7 +428,7 @@ def render_vision(settings: Settings, state: WorkerState) -> None:
                 alt=f"Live webcam preview with detection overlay. Current state: {snapshot.state.value.lower()}.",
             )
         st.caption(
-            "Colours: **green** face and held objects \u00b7 **light blue** hands \u00b7 **amber** near a hand "
+            "Colours: **green** face and held objects \u00b7 **cyan** hands \u00b7 **amber** near a hand "
             "\u00b7 **violet** unknown object \u00b7 **gray** still confirming. A trailing ? marks a guess."
         )
         note = picture_note(result.picture)

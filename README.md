@@ -167,6 +167,7 @@ The dashboard is dressed as a terminal: near-black page, phosphor-green text, ne
 * **Effects** are two small CSS files, [`app/hacker.css`](app/hacker.css) (glow, faint scan-lines, the terminal prompts, a falling-code texture behind the welcome panel) and [`app/hacker_motion.css`](app/hacker_motion.css) (the title's blinking caret and brief glitch, the greeting typing itself out, the falling code, a scrolling ticker of facts about the app, a light that slides along each section rule). [`app/branding.py`](app/branding.py) injects them.
 * **Animation is optional.** The **Animated effects** switch in the sidebar turns all motion off (the still look stays), and the page also stays still when your system's *reduce motion* setting is on. The caret blinks once a second and the title glitch lasts about 0.4 s once every 7 s; nothing else blinks.
 * **The camera picture is not touched by any effect.** The scan-lines are drawn over the page but the preview image sits above them; in a browser test with and without the scan-lines, the preview region was identical pixel for pixel.
+* **The video overlay wears the same palette.** The boxes, labels and hand skeletons use the theme's neon green, amber, orange, red, cyan and violet (a test keeps the two in step), and four viewfinder corner brackets on the picture take the colour of the current focus state (green focused, amber distracted, orange drowsy, red phone, grey no face).
 * **Nothing is loaded from the internet.** The font is the one built into Streamlit, the falling-code texture is generated as an inline SVG, and the tab icon is a local file. (A `:material/...:` tab icon would be fetched from a Google server; this one is not.) In a headless-Edge check of the dashboard, the only requests were to `127.0.0.1`.
 * The ticker only states things that are true of the app (it runs locally, no cloud, the camera video is never recorded or sent anywhere, attention is estimated and not eye-gaze tracking); it is decoration around the page, not a detection result, and nothing animates over the camera picture.
 
@@ -224,7 +225,7 @@ Three small model files (about 18 MB in total) are fetched **once**, on first us
    * **Not near a hand** = anything else.
 5. `ObjectTracker` waits until the same object was seen in 2 consecutive YOLO runs before reporting it, forgets it after 3 misses, and reports the *weakest* association of the last two runs (one lucky "holding" frame is not enough).
 6. `ObjectAnnouncer` decides whether to speak, and `VoiceAlertManager.say()` hands the sentence to the existing background speech thread — the webcam loop never waits for speech.
-7. The overlay draws the hand skeletons and the object boxes (green = holding, amber = near the hand, light blue = seen on its own, gray = unknown or still being confirmed); the dashboard shows the numbers.
+7. The overlay draws the hand skeletons and the object boxes (green = holding, amber = near the hand, cyan = seen on its own, gray = unknown or still being confirmed); the dashboard shows the numbers.
 
 **What the assistant says**
 
