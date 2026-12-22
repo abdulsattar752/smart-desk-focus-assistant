@@ -1,0 +1,22 @@
+<section class="rec" aria-label="Screen recording">
+  <div class="rec-top">
+    <div id="sdfa-chip" class="chip" data-phase="idle" role="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="sdfa-status">NOT RECORDING</span>
+    </div>
+    <div id="sdfa-timer" class="timer" aria-label="Recording time">00:00</div>
+  </div>
+
+  <div class="rec-buttons">
+    <button id="sdfa-start" class="btn primary" type="button">&#9679; Start recording</button>
+    <button id="sdfa-stop" class="btn danger" type="button" disabled>&#9632; Stop recording</button>
+    <a id="sdfa-download" class="btn accent" role="button" hidden>&#8681; Download recording</a>
+    <button id="sdfa-shot" class="btn" type="button">&#9635; Screenshot</button>
+    <button id="sdfa-discard" class="btn ghost" type="button" hidden>Discard recording</button>
+  </div>
+
+  <p id="sdfa-message" class="msg" data-tone="info" role="status" aria-live="polite"></p>
+  <p id="sdfa-meta" class="meta" hidden></p>
+  <p id="sdfa-container" class="note" hidden></p>
+  <p id="sdfa-audio" class="note" data-tone="warn" hidden></p>
+</section>
