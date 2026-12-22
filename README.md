@@ -4,15 +4,17 @@ A real-time computer-vision assistant that watches your webcam while you work an
 
 New: **AI Hand Object Recognition & Voice Assistant.** It tracks your hands, names everyday objects in the camera view (phone, bottle, book, cup, laptop, …), works out whether you are *holding* one, and says so ("You are holding a book.") — without nagging. See [Hand & object recognition](#hand--object-recognition--voice-assistant).
 
-Everything runs **locally on your laptop**: no cloud, no paid API, no video recording.
+New in the **advanced upgrade**: a second, *open-vocabulary* model that tries to name objects YOLO does not know (and honestly says "I cannot identify it" when it cannot), a voice that addresses you by name, a redesigned **eight-section dashboard**, a **browser screen recorder**, and an automatic **gallery of detection pictures**. See [Open-vocabulary recognition](#open-vocabulary-recognition-any-object), [Screen recording](#screen-recording) and [Detection images](#detection-images-gallery).
 
-> **What it is, honestly.** It *estimates* attention from face landmarks and an object detector. It does **not** know where on the screen you are looking (that needs real gaze tracking), and a phone being *visible* does not prove it is being *used*. Likewise "holding" is *estimated* from where your fingertips are in a flat image, and only the 80 object types YOLOv8 was trained on can be named. See [Limitations](#detection-limitations).
+Everything runs **locally on your laptop**: no cloud, no paid API, no video recording. (The only network use is the one-time download of model files.)
+
+> **What it is, honestly.** It *estimates* attention from face landmarks and an object detector. It does **not** know where on the screen you are looking (that needs real gaze tracking), and a phone being *visible* does not prove it is being *used*. Likewise "holding" is *estimated* from where your fingertips are in a flat image. YOLOv8 names 80 kinds of object reliably; the open-vocabulary model reaches further but is **much less reliable** (see its measured accuracy below), so its names are marked as guesses unless it is clearly sure, and an object it cannot name is reported as *unknown*, never given an invented name. See [Limitations](#detection-limitations).
 
 ---
 
 ## Contents
 
-1. [Features](#features) · 2. [Technologies](#technologies) · 3. [How it works](#architecture) · 4. [Install](#installation) · 5. [Run](#running-it) · 6. [Using the webcam](#using-the-webcam) · 7. [Model downloads](#how-the-models-are-loaded-and-downloaded) · 8. [Hand & object recognition + voice assistant](#hand--object-recognition--voice-assistant) · 9. [Configuration](#configuration) · 10. [Tests](#tests) · 11. [Manual webcam tests](#manual-webcam-and-yolo-tests) · 12. [Privacy](#privacy) · 13. [Limitations](#detection-limitations) · 14. [Troubleshooting](#troubleshooting) · 15. [Future improvements](#future-improvements)
+1. [Features](#features) · 2. [Technologies](#technologies) · 3. [How it works](#architecture) · 4. [Install](#installation) · 5. [Run](#running-it) · 6. [Using the webcam](#using-the-webcam) · 7. [Model downloads](#how-the-models-are-loaded-and-downloaded) · 8. [Hand & object recognition + voice assistant](#hand--object-recognition--voice-assistant) · 9. [Open-vocabulary recognition](#open-vocabulary-recognition-any-object) · 10. [Personalised voice](#personalised-voice) · 11. [Screen recording](#screen-recording) · 12. [Detection images](#detection-images-gallery) · 13. [Configuration](#configuration) · 14. [Tests](#tests) · 15. [Manual webcam tests](#manual-webcam-and-yolo-tests) · 16. [Privacy](#privacy) · 17. [Limitations](#detection-limitations) · 18. [Troubleshooting](#troubleshooting) · 19. [Future improvements](#future-improvements)
 
 More depth (execution flow, call graph, interview talking points): [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 
@@ -30,19 +32,22 @@ More depth (execution flow, call graph, interview talking points): [docs/HOW_IT_
 | **Hands** (new) | MediaPipe Hand Landmarker: up to 2 hands, 21 landmarks each, drawn live | hand count, skeleton overlay |
 | **Objects** (new) | The same YOLOv8n model names 30 handheld / desk objects (phone, bottle, book, cup, laptop, keyboard, mouse, remote, …) | name + confidence, box on the video |
 | **Holding?** (new) | Fingertips inside the object's box, object about hand-sized, short temporal confirmation | `holding` / `near hand` / `seen` |
+| **Other objects** (upgrade) | OWL-ViT open-vocabulary model in a separate background process, asked about the area around your hand about once a second; a name is used only if it clearly beats the alternatives | a name, a name marked "?", or `UNKNOWN OBJECT` |
 
 Also:
 
 * **Voice alerts** (offline, `pyttsx3`): "Please focus on your work.", "You are looking away.", "Please put your phone away.", "Please keep your eyes open." Per-alert cool-down so it never nags; speaking never blocks the video.
 * **Voice assistant** (new, same offline voice): "You are holding a mobile phone.", "I detected a cup near your hand.", "Unknown object detected." Once per appearance, 5 s configurable cool-down, announces again when the object changes, own ON/OFF switch.
 * **Camera starts automatically** (new): `python main.py` and the dashboard switch the webcam on when they start (`CAMERA_AUTO_START=false` turns the dashboard's auto-start off). The camera is always released on stop or exit.
-* **Streamlit dashboard**: dark theme with green accents, live preview with overlay, status tiles, a **Live Hand & Object Recognition** section, session timer, focus score, distraction counter with causes, time-per-state chart, recent events, start/stop, voice / phone / hand / object / voice-assistant toggles, camera choice, threshold sliders, recalibrate button.
+* **Streamlit dashboard** (charcoal / black / neon-green) with **eight sections**: Live Monitoring, Live Hand & Object Recognition, Voice Assistant, Screen Recording, Detection History, Captured Images (gallery), Settings and About / Privacy. See [Running it](#running-it).
+* **Personalised voice**: "Abdul Sattar, you are holding a mobile phone." The name, speech rate and volume are settings; a **Test voice** button speaks a sample.
+* **Screen recorder** in the browser (start / stop, timer, download, screenshot) and a **gallery** of the pictures taken when an object appears in your hand (download one or all as a ZIP, delete one or all).
 * **Command-line mode** with an OpenCV window (`python main.py`) and a one-command self-test (`python main.py --check`).
 * Handles a missing webcam, a busy camera and model-loading failures with readable messages (a missing hand or YOLO model only switches that feature off).
 
 ## Technologies
 
-Python 3 · OpenCV · MediaPipe Face Landmarker and Hand Landmarker (Tasks API) · NumPy · YOLOv8 via Ultralytics (PyTorch, CPU) · pyttsx3 · Streamlit · pytest.
+Python 3 · OpenCV · MediaPipe Face Landmarker and Hand Landmarker (Tasks API) · NumPy · YOLOv8 via Ultralytics (PyTorch, CPU) · OWL-ViT via Hugging Face Transformers (open-vocabulary detection) · pyttsx3 · Streamlit (with a custom component for screen recording, using the browser's `getDisplayMedia` and `MediaRecorder`) · pytest (and Node.js for the recorder's JavaScript tests, optional).
 
 ## Architecture
 
@@ -113,6 +118,7 @@ Git Bash / macOS / Linux: activate with `source .venv/Scripts/activate` (Git Bas
 | `opencv-python` | Webcam capture, `solvePnP`, drawing. | 5.1.0.95 |
 | `numpy` | Landmark math. | 2.5.5 |
 | `ultralytics` | YOLOv8 for phone detection and object recognition (installs PyTorch, CPU build on Windows). | 8.4.246 |
+| `transformers` | OWL-ViT, the open-vocabulary model (runs in a separate process; uses the PyTorch that Ultralytics installs). Optional: with `OPENVOCAB_ENABLED=false` it is never imported. | 5.27.1 |
 | `pyttsx3` | Offline voice (Windows SAPI5; uses `comtypes`/`pywin32`). | 2.99 |
 | `streamlit` | Dashboard (uses `st.grid`, `st.skeleton`, `st.echarts_chart`, fragments). | 1.68.0 |
 | `pytest` | Tests. | 9.2.0 |
@@ -136,9 +142,20 @@ Run it **from the project folder** (so the theme in `.streamlit/config.toml` is 
 3. Watch the status banner, tiles, the **Live Hand & Object Recognition** section and the session statistics. Tune thresholds under **Detection thresholds**.
 4. Press **Stop monitoring** to release the camera. After a manual Stop, reloading the page or opening a second tab does **not** switch the camera back on (auto-start happens once per server run). If you simply close the tab, monitoring stops itself after 3 minutes without a browser; Stop is immediate.
 
-Sidebar controls: Start/Stop · Recalibrate head position · Voice alerts · Phone detection · **Hand tracking · Object recognition · Voice assistant** · Camera index (locked while running) · eleven threshold sliders (three new: *Object name confidence*, *Object check interval*, *Announcement cool-down*) · Reset to defaults.
+The page opens with **"Welcome, Abdul Sattar"** (the name comes from `ASSISTANT_USER_NAME` or the *Your name* field in Voice Assistant) and has **eight sections**; the sidebar links jump to each:
 
-The **Live Hand & Object Recognition** section shows six tiles — hand detection status, number of hands, detected object name, object confidence, hand-object link (*Holding* / *Near your hand* / *Not near a hand*) and the voice assistant ON/OFF state — plus the last voice announcement and how long ago it was spoken.
+| # | Section | What is in it |
+| --- | --- | --- |
+| 1 | **Live AI Vision** | the camera preview with the overlay, the AI status badges (face, hands, objects, *open vocabulary*, voice), detection activity and the last picture saved |
+| 2 | **Hand & Object Recognition** | the status badges `HAND DETECTED` · `OBJECT DETECTED` · `OBJECT IN HAND` · `OBJECT NOT ASSOCIATED WITH HAND` · `UNKNOWN OBJECT`, six tiles (hand status, hands, object name, confidence, hand link, voice) and an honest note on what can be named |
+| 3 | **Focus Monitoring** | the focus state banner and tiles, session timer, focus score, distraction causes, time-per-state chart, recent events |
+| 4 | **Voice Assistant** | on/off, your name, speech rate and volume, **Test voice**, cool-down, the last sentence spoken |
+| 5 | **Screen Recording** | start / stop, timer, download, screenshot; notes on audio, MP4 vs WebM, FFmpeg and OBS Studio; a camera-snapshot PNG download |
+| 6 | **Detection History** | one row per saved detection (time, name, confidence, status, hand link) |
+| 7 | **Captured Images Gallery** | download or delete one picture, download all as a ZIP, delete all |
+| 8 | **Settings** | switches (phone, hands, objects, *open vocabulary*, automatic picture saving), threshold sliders, reset to defaults, and "how the numbers are measured" with the privacy notes |
+
+Sidebar: Start / Stop · Recalibrate · Camera index (locked while running) · section links · privacy notes. If you started the dashboard **before** this upgrade, stop it (Ctrl+C in its terminal) and run `streamlit run app/dashboard.py` again: a running server keeps the old code in memory.
 
 ### Command-line window
 
@@ -164,13 +181,14 @@ Keys in the window: `q` / `Esc` quit · `c` recalibrate · `v` focus-alert voice
 
 ## How the models are loaded and downloaded
 
-Three small model files (about 18 MB in total) are fetched **once**, on first use, into `models/`:
+Three small model files (about 18 MB in total) are fetched **once**, on first use, into `models/`. The optional open-vocabulary model is much larger (about 600 MB) and is fetched once, in the background, the first time the app runs with it switched on (see below):
 
 | File | Size | Source | Used for |
 | --- | --- | --- | --- |
 | `face_landmarker.task` | 3.7 MB | Google's MediaPipe model bucket (`storage.googleapis.com/mediapipe-models/face_landmarker/...`; URL in `.env.example`) | face landmarks |
 | `hand_landmarker.task` | 7.8 MB | the same bucket (`.../hand_landmarker/hand_landmarker/float16/1/...`; `HANDS_MODEL_URL`) | hand tracking |
 | `yolov8n.pt` | 6.5 MB | Ultralytics' GitHub release assets (fetched through Ultralytics' own downloader) | phone detection and object recognition |
+| `models/huggingface/…owlvit-base-patch32` | about 600 MB | Hugging Face (`google/owlvit-base-patch32`, Apache-2.0, `safetensors` weights, no remote code is run) | the open-vocabulary tier |
 
 * The two MediaPipe models are downloaded to a temporary `.part` file and renamed when complete, so an interrupted download never leaves a corrupt model behind. The YOLO file is fetched by Ultralytics' own downloader.
 * After the first run everything works **offline**.
@@ -201,9 +219,9 @@ Three small model files (about 18 MB in total) are fetched **once**, on first us
 | Holding a bottle / book / cup | "You are holding a bottle." / "…a book." / "…a cup." |
 | Object close to the hand, but not enough evidence | "I detected a cup near your hand." |
 | Object in view, no hand near it | "I detected a cup." |
-| Low-confidence object in or near your hand | "Unknown object detected." |
+| Nothing can be named, but something is in your hand | "I can see an object in your hand, but I cannot identify it confidently." |
 
-"You are holding …" is only ever said for the *holding* case; otherwise the sentence says only what was detected.
+Every sentence starts with your name ("Abdul Sattar, …"; see [Personalised voice](#personalised-voice)); a name that is only a guess is spoken as "this appears to be …". "You are holding …" is only ever said for the *holding* case; otherwise the sentence says only what was detected.
 
 **When it speaks (and when it does not)**
 
@@ -221,6 +239,68 @@ Three small model files (about 18 MB in total) are fetched **once**, on first us
 * **Phone consistency.** If phone detection is on, a phone the phone detector would flag (confidence ≥ `PHONE_CONFIDENCE`) is also named by the recogniser, so the two never disagree.
 
 **Keeping it fast.** YOLO is the expensive part, so it runs on a timer, not on every frame. Raise `OBJECTS_INFERENCE_INTERVAL_SECONDS` (or the *Object check interval* slider) to use less CPU; phone detection **shares** that model, and the *faster* of the phone interval and the object interval wins while object recognition is on. The hand model runs on every frame by default; `HANDS_FRAME_INTERVAL=2` runs it on every second frame (half as many hand-model calls, a slightly less smooth skeleton). Measured once on the i5-7200U described under [limitations](#detection-limitations): with hand tracking every frame the pipeline ran at about 10.7 fps (cap 15) using about 92 % of one core; the hand model took a median 31 ms per call. With `HANDS_FRAME_INTERVAL=2` in a different scene (no hand in view): 12.1 fps, 74 %. The scenes differed, so read these as rough orders of magnitude.
+
+## Open-vocabulary recognition (any object)
+
+YOLOv8 can only name its 80 classes. To reach further, a second model, **OWL-ViT** (Google, Apache-2.0), is asked "which of these names fits this picture?" for about **120 everyday names** (wallet, pen, charger, power bank, stapler, keys, ... see [src/detection/vocabulary.py](src/detection/vocabulary.py); add your own with `OPENVOCAB_EXTRA_LABELS`). It is a *tier behind YOLO*, not a replacement:
+
+1. YOLO runs as before (fast, every 0.3 s). A confident YOLO name for a held object is used as it is.
+2. If a hand is visible, the model is idle and YOLO is not already sure, about once a second the **area around the hand** (the hand plus 60 % of its size on every side, never the whole room) is cut out and sent to a **separate, low-priority process** running OWL-ViT. A slow answer therefore cannot slow the camera loop; the answer is picked up on a later frame.
+3. The raw scores are **not probabilities** (a mouse can score 0.64 as "mobile phone"), so a name is only used when it passes four rules: its score is at least `OPENVOCAB_NAME_CONFIDENCE` (0.45); it beats the best *different* name by `OPENVOCAB_MARGIN` (0.08); it was not won by a **negative name** (the hand, fingers, a person, a face or an arm are in the vocabulary so the model can say "that is just your hand"); and the same name came back in 2 results in a row. Names that are near-synonyms (book / notebook, glass / mug) do not count against each other, but a close rival inside such a group makes the answer a **guess**.
+4. Only objects *in or near* the hand are kept; things in the background are dropped. Evidence expires when the hand leaves (2 s) or no new result arrives (12 s).
+5. **What is said:** a sure name (score 0.60 or more, no close rival) is spoken as a fact: "Abdul Sattar, you are holding a wallet." A weaker name is a marked guess: "…this appears to be a wallet." (shown as "Wallet?" on screen). When nothing can be named: "Abdul Sattar, I can see an object in your hand, but I cannot identify it confidently." A name is **never invented**.
+
+The model loads in the background (the dashboard shows *Open vocabulary: loading / downloading / ready*), so the rest of the app works from the first second. If it cannot start, the badge says *unavailable* with the reason and everything else keeps running. The process only exists while hand tracking, object recognition and the open-vocabulary switch are all on; it also ends by itself if the app crashes.
+
+**Measured on this project's test machine** (Intel i5-7200U, 2 cores, no GPU, 15.6 GB RAM, nothing else running; one run of each, so treat them as rough):
+
+| What | Result |
+| --- | --- |
+| First start (download ≈ 600 MB + load) | about 167 s; later starts load from the local copy |
+| Memory of the model process | about 1.0 GB (the app itself about 0.45 GB) |
+| One answer | median 3.2 s, 90 % within 4.6 s (2 CPU threads, below-normal priority) |
+| Camera pipeline with the model idle vs kept busy back to back | **12.2 vs 12.1 frames per second**, median 68 ms per frame in both; the app's own CPU use rose from about 82 % to 109 % of one core. No hand was in view, so the engine's own request handling is not included |
+| YOLO inference while the model is busy (measured separately) | 65 ms → 107 ms median |
+
+**How accurate is it?** On **30 public photos** (3 each of: mobile phone, water bottle, beer glass, ballpoint pen, keyboard, computer mouse, remote control, laptop, wallet, candle; ImageNet-derived, whole photos rather than hand crops) with the rules above:
+
+* 17 of 30 photos got a name; **14 of those 17 were right (82 %)**, 3 were wrong (a mouse called a keyboard, a wallet called a camera, a wallet called a tissue box).
+* 13 photos got a *sure* name; 12 were right (92 %). The wrong sure name was the mouse.
+* 13 photos got no name (they would be reported as "unknown" or ignored); 4 of them had no usable box at all (a keyboard or laptop filling the whole photo is a likely reason; I did not investigate).
+* **Wallets: 0 of 3.** Water bottles, glasses and laptops were weak; pens, phones, remotes and candles were good.
+
+This is a small, easy-for-the-model proxy (clean, centred photos). **Your webcam, your hand and your desk will do worse in some cases and better in others, so treat the names as helpful guesses**, which is why uncertain ones are marked. The thresholds were *not* tuned on these 30 photos. Other models I looked at: **Florence-2** (image captioning) was far too slow on this CPU (more than 36 minutes for 30 photos without finishing), so a captioning fallback was **not** added; **CLIP** and **Grounding DINO** were not evaluated (my CLIP test crashed on the newer `transformers` API and I did not re-run it).
+
+## Personalised voice
+
+The assistant addresses you by name (`ASSISTANT_USER_NAME`, default "Abdul Sattar"; the dashboard field changes it live; empty means no name). It uses the offline Windows voice through `pyttsx3`: no internet, no account.
+
+| Situation | Sentence |
+| --- | --- |
+| First announcement of a session | "Hello Abdul Sattar, you are holding a mobile phone." |
+| Sure name, in your hand | "Abdul Sattar, you are holding a bottle." |
+| Name is a guess | "Abdul Sattar, this appears to be a wallet." |
+| Close to the hand | "Abdul Sattar, I detected a cup near your hand." (a guess: "I think I see a cup near your hand.") |
+| Object seen, no hand near it | "Abdul Sattar, I detected a book." |
+| Nothing can be named | "Abdul Sattar, I can see an object in your hand, but I cannot identify it confidently." |
+
+*Speech rate* (`ALERTS_SPEECH_RATE`, words per minute) and *volume* (`ALERTS_VOLUME`) are sliders in the Voice Assistant section; **Test voice** speaks a sample sentence with the current name and settings (it uses the running app's speech engine, or a temporary one if monitoring is stopped). Speaking never blocks the camera loop; the cool-down rules described above still apply.
+
+## Screen recording
+
+The **Screen Recording** section records with *your browser* (the Screen Capture API and `MediaRecorder`); the Python app never sees the video.
+
+1. Press **Start recording**. Your browser asks what to share (this tab, a window or the entire screen) and shows its own "sharing" indicator. Choose **this browser tab** to record just the dashboard.
+2. A timer runs while it records; press **Stop**. The panel shows the duration, size, file type and **whether audio was captured**, and offers **Download recording**. **Screenshot** saves a PNG of whatever you are sharing (to your browser's downloads) while you are sharing; a separate **Download camera snapshot (PNG)** button offers the current camera frame.
+3. The recording stays in the browser tab's memory until you download it and stops by itself after 30 minutes. It is never uploaded or written to the project folder.
+
+Honest limits: the voice comes out of your speakers, not out of the browser, so it is **only** in the file if you choose *Entire screen* and tick *Also share system audio* (the panel says what was really captured and never claims audio that is missing). Chrome and Edge record **MP4** when the browser supports it and **WebM** otherwise. The dashboard can convert a WebM file to MP4 if **FFmpeg** is installed (`winget install Gyan.FFmpeg`; it is not installed here, so that path was tested only with a faked converter). For long sessions or audio, use **OBS Studio** (instructions are in the dashboard). Recording works in Chromium-based browsers; I could not test it in a real browser (only a scripted fake browser), so please try it once (see the manual checks).
+
+## Detection images (gallery)
+
+When a **new** object appears in or near your hand, the app saves one small JPEG: a **crop around the hand and the object**, not the whole camera frame (so your face is normally not in it), with its name, time, confidence and whether it was in your hand. The same object is not saved again for 10 seconds, at most 200 pictures are kept (the oldest are deleted first), and they live in the git-ignored `activity/` folder next to a `detections.jsonl` text file. The **Captured Images** section shows them with download and delete buttons, a ZIP of all of them, and **Delete all** (with a confirmation); **Detection History** is the same data as a table.
+
+**This is on by default** (you asked for automatic saving). To turn it off use the *Automatic capture* switch in Settings, or `ACTIVITY_ENABLED=false`. `ACTIVITY_ONLY_IN_HAND=false` also saves objects seen on their own; `ACTIVITY_FULL_FRAME=true` saves the whole frame instead of the crop.
 
 ## Configuration
 
@@ -247,7 +327,23 @@ Defaults live in [src/utils/config.py](src/utils/config.py) (every value is vali
 | `ASSISTANT_COOLDOWN_SECONDS` | 5 | the same sentence is not repeated within this time |
 | `ASSISTANT_MIN_GAP_SECONDS` | 1.5 | minimum pause between two announcements |
 | `ASSISTANT_REPEAT_AFTER_SECONDS` | 0 | 0 = once per appearance; > 0 repeats while the object stays |
-| `ASSISTANT_ANNOUNCE_UNKNOWN` | true | say "Unknown object detected." |
+| `ASSISTANT_ANNOUNCE_UNKNOWN` | true | say that an object cannot be identified |
+| `ASSISTANT_USER_NAME` | Abdul Sattar | the name the assistant uses (empty = none) |
+| `ALERTS_SPEECH_RATE` / `ALERTS_VOLUME` | 170 / 1.0 | words per minute / 0.0 – 1.0 |
+| `OBJECTS_SURE_CONFIDENCE` | 0.60 | a name below this is spoken as a guess ("this appears to be") |
+| `OPENVOCAB_ENABLED` | true | the open-vocabulary tier on/off (off = YOLO only; nothing is downloaded or started) |
+| `OPENVOCAB_AUTO_DOWNLOAD` | true | false = never download; use the model only if it is already on this computer |
+| `OPENVOCAB_MODEL` | `google/owlvit-base-patch32` | Hugging Face id or a local folder |
+| `OPENVOCAB_INTERVAL_SECONDS` | 1 | minimum pause between two requests (each takes ≈ 3 s on this CPU) |
+| `OPENVOCAB_NAME_CONFIDENCE` / `OPENVOCAB_MARGIN` | 0.45 / 0.08 | minimum score of a name / how far it must beat the runner-up |
+| `OPENVOCAB_CANDIDATE_CONFIDENCE` | 0.20 | a weaker hit in the hand is shown as "unknown object" |
+| `OPENVOCAB_THREADS` | 2 | CPU threads for the model process |
+| `OPENVOCAB_EXTRA_LABELS` | (empty) | extra names, e.g. `stapler, lanyard` |
+| `ACTIVITY_ENABLED` | true | save a crop when a new object appears in the hand |
+| `ACTIVITY_FOLDER` / `ACTIVITY_MAX_IMAGES` | `activity` / 200 | where, and how many pictures are kept |
+| `ACTIVITY_CAPTURE_COOLDOWN_SECONDS` | 10 | the same object is not saved again within this time |
+
+More `OPENVOCAB_*` and `ACTIVITY_*` options (confirmation counts, crop padding, JPEG quality, full-frame saving) are documented line by line in [.env.example](.env.example).
 
 ---
 
@@ -257,11 +353,13 @@ Defaults live in [src/utils/config.py](src/utils/config.py) (every value is vali
 python -m pytest
 ```
 
-556 tests (about 40 s) run without a camera, browser or network:
+About 900 tests (about 90 s) run without a camera, browser or network. (One of them runs 23 JavaScript tests of the screen recorder with Node.js; it is skipped when Node is not installed.)
 
 * EAR calculation, eye-closure and blink detection, head-pose estimation, attention state transitions, phone confirmation, **alert cool-down logic**, configuration, session statistics, the focus engine, the pipeline and the worker thread.
 * **Hand & object recognition:** the hand/object geometry (holding / near / none, the oversize rule), temporal confirmation, the "Unknown Object" rule, **every voice-assistant rule** (once per appearance, 5 s cool-down, change announced immediately, voice off/on, speech engine busy), the shared YOLO model's per-frame cache and throttle, model download and failure handling, the overlay drawing, auto-start, the new command-line flags and keys.
 * The dashboard is tested with Streamlit's `AppTest` against a fake worker (every focus state renders, the recognition section, buttons call the right worker methods, settings reach the worker, auto-start happens once) and its presentation logic is tested directly.
+* **Open vocabulary:** the selection rules (scores, negative names, margins, similar names), the framed message protocol, the model-process client (states, restarts, timeouts, no orphaned processes: it ran a real child process with a *fake* model), how the engine merges YOLO and open-vocabulary answers, and the new dashboard badge, note and switch. **No test downloads or runs the real model**; it was verified separately (see above).
+* **Dashboard sections, voice, gallery, recorder:** the eight sections, callbacks of the gallery buttons (download / delete / ZIP), the personalised sentences, and the recorder component's HTML/JS/Python contract with a scripted fake browser.
 * A few tests use the real MediaPipe hand model on a blank frame (skipped automatically if `models/hand_landmarker.task` is not downloaded yet).
 
 These tests use **scripted stand-ins** (fake YOLO boxes, synthetic hand landmarks, a fake speech engine) so every rule can be checked exactly. They show the logic is right; they say **nothing** about how well the models recognise *your* phone or *your* hand on *your* camera. That is what the manual checks below are for.
@@ -277,6 +375,18 @@ python tests/manual/guided_webcam_check.py --mute      # silent (speech volume 0
 ```
 
 It runs the real pipeline (real camera, MediaPipe, YOLO, voice) and walks you through eight scenarios: **(1)** empty hand, **(2)** holding a mobile phone, **(3)** a water bottle, **(4)** a book, **(5)** an object shown but not held, **(6)** changing objects, **(7)** the voice cool-down, **(8)** voice off, then on again. Per scenario it prints what it *measured* (frames, hands seen, objects reported, hand link, every sentence spoken with its time) and a verdict by the rule printed with it: `PASS`, `FAIL`, or `INCONCLUSIVE` when the situation the scenario needs did not happen (for example no hand in view). A `FAIL` is a real observation — "recognised, but judged near, not held" tells you what to adjust (lighting, hand position, `OBJECTS_HELD_MIN_FINGERTIPS`). No image or video is saved; only numbers and sentences are printed (and written to a file if you pass `--report`).
+
+**0b. Ten-object test (needs you, a camera and ten objects).**
+
+```powershell
+python tests/manual/ten_object_check.py                   # all ten objects, with a live preview window
+python tests/manual/ten_object_check.py --only 1,5,10     # just some of them
+python tests/manual/ten_object_check.py --yolo-only       # without the open-vocabulary model, to compare
+```
+
+You hold, in turn: **(1)** a mobile phone, **(2)** a water bottle, **(3)** a glass or cup, **(4)** a book, **(5)** a pen, **(6)** a keyboard, **(7)** a computer mouse, **(8)** a remote control, **(9)** a charger or cable and **(10)** an *unfamiliar* object. For each it prints what was reported (name, hand link, which model, certain or a guess) and every sentence spoken, then a verdict by the printed rules: `PASS` (right name, spoken), `MISS` (an honest "cannot identify" or no name), `WRONG` (a different name, or one spoken as a fact), `REVIEW` (object 10: a confident name for something you chose because it is unfamiliar; if the name is wrong it counts as WRONG) or `INCONCLUSIVE`. For object 10 the **correct** result is *not* to invent a name. It waits for the model to be ready first. **I have not run this one: it needs a person with real objects.** Only its judging rules and recording loop are tested here, with synthetic observations.
+
+**0c. Screen recording in a real browser (needs you).** Open the dashboard in Chrome or Edge, press **Start recording** in *Screen Recording*, choose *this tab*, wait 10 seconds, press **Stop**, then **Download**, and play the file. Repeat once choosing *Entire screen* with *Also share system audio* ticked and check that the speech is in the file when the assistant speaks (use **Test voice**). The panel should report the file type and whether audio was captured; compare it with what you hear.
 
 **1. Self-test.** `python main.py --check` should print PASS for Python/OS, Packages, Camera, Face model (it reports how many of 15 frames contained a face — sit in front of the camera), **Hand model** (ms per frame and how many frames had a hand — hold a hand up to see it), YOLO (shows ms per frame) and Voice, then "All critical checks passed."
 
@@ -308,9 +418,11 @@ python -c "import cv2; from src.detection.phone_detection import PhoneDetector; 
 
 * **No video or photos are recorded or saved.** Frames exist only in memory. The dashboard sends each preview frame to your own browser as an in-memory JPEG and replaces it on the next refresh.
 * **The camera now switches on by itself** (a deliberate change from "only after you press Start"): `python main.py` opens it immediately, and the dashboard opens it the first time the page loads after the server started. It stays on this computer and is never recorded, and Stop releases it. If you want the old behaviour, set `CAMERA_AUTO_START=false` in `.env`.
-* Hand and object recognition add **no** new data storage: hand landmarks, object boxes and spoken sentences exist only in memory (the sentence text is in `logs/app.log` as "Voice announcement queued: …"; the log has no images).
-* Files written to disk: `logs/app.log` (text events such as "Session started"), `logs/sessions.jsonl` (one line of numbers per finished session: duration, focus %, event counts) and the three model files. Switch off the summaries with `SESSION_SAVE_SUMMARIES=false`.
-* No account, API key, paid service or cloud call. Apart from the one-time model downloads I found no network use; I did not audit third-party libraries with a packet capture. Streamlit's anonymous usage statistics are switched off in `.streamlit/config.toml`.
+* Hand and object recognition keep hand landmarks, object boxes and spoken sentences only in memory (the sentence text is in `logs/app.log` as "Voice announcement queued: …"; the log has no images). The open-vocabulary process receives a picture of the area around your hand through a local pipe and keeps nothing.
+* **One exception, on by default: detection pictures.** When a new object appears in or near your hand a small JPEG crop (hand and object, not the whole frame) is saved in the local, git-ignored `activity/` folder, with its name, time and confidence in `activity/detections.jsonl`. Delete one or all pictures in the dashboard (or delete the folder), or turn it off with `ACTIVITY_ENABLED=false`. Nothing is uploaded.
+* **Screen recordings** are made by your browser and held in the tab until you download them; the app never receives them. Files in `recordings/`, `captures/`, `screenshots/` and any `*.mp4`/`*.webm` are git-ignored so a personal video cannot be committed by accident.
+* Files written to disk: `logs/app.log` (text events such as "Session started"), `logs/openvocab.log` (the model process's own messages), `logs/sessions.jsonl` (one line of numbers per finished session: duration, focus %, event counts), the model files in `models/`, and the detection pictures above. Switch off the summaries with `SESSION_SAVE_SUMMARIES=false`.
+* No account, API key, paid service or cloud call. Apart from the one-time model downloads (MediaPipe, Ultralytics and, for the open-vocabulary tier, Hugging Face) I found no network use; I did not audit third-party libraries with a packet capture. Streamlit's anonymous usage statistics are switched off in `.streamlit/config.toml`.
 * The dashboard is served to **this computer only** (`server.address = "127.0.0.1"` in `.streamlit/config.toml`). Streamlit's own default is to listen on every network interface, which would let other devices on your Wi-Fi see the live preview, so do not remove that setting or run with `--server.address 0.0.0.0` on a shared network.
 
 ## Detection limitations
@@ -321,10 +433,11 @@ These are properties of the method, not bugs to be fixed by tuning:
 * **Eyes closed ≠ asleep.** EAR can be fooled by glasses glare, very narrow eyes, strong side light or looking far downward at a keyboard. A large head turn makes the far eye look "wider"; the app uses the nearer eye in that case. Adjust the EAR threshold for your face.
 * **Phone visible ≠ phone in use.** A phone lying on the desk in view will trigger `PHONE DETECTED`. A phone held low, mostly hidden by a hand, or seen edge-on is often missed. YOLOv8n is small and fast, not the most accurate. I could verify the phone code path and false-positive behaviour on a public test set, but I could not verify a true positive at typical webcam scale, so **test it with your own phone** (see above).
 * **"Holding" is an estimate from a flat image.** The app sees where your fingertips are *in the picture*, not in 3D. A hand hovering in front of an object can read as holding it; fingers curled behind a bottle, or an object mostly hidden by the hand, can make it read as only "near" or be missed. Two or more fingertips inside the object's box and a hand-sized object are required, which removes most false claims but not all.
-* **Only 80 kinds of object can be named** (YOLOv8's COCO classes), and a *water bottle* is just a "bottle". Small, partly hidden, reflective or unusual objects are often missed or named wrongly; "Unknown Object" is shown only when the model is unsure *and* the object is in or near your hand. It is never shown for things the model simply does not detect.
+* **YOLO names only 80 kinds of object**, and a *water bottle* is just a "bottle". The open-vocabulary tier can name about 120 everyday things, including a water bottle, but it is **far less reliable** than YOLO: on 30 test photos 14 of its 17 names were right and wallets were never recognised (see [measured accuracy](#open-vocabulary-recognition-any-object)). Small, partly hidden, reflective or unusual objects are often missed or named wrongly. "Unknown Object" is shown only when something is in or near your hand and no model could name it; for an object no model detects at all, the app says nothing. It can only *name* things in its vocabulary (extend it with `OPENVOCAB_EXTRA_LABELS`). It does not recognise "any" object.
+* **Cost of the open-vocabulary tier:** about 1 GB of extra memory, a one-time ≈ 600 MB download, and a name takes several seconds to appear (one answer takes about 3 s on this CPU). If that is too much, switch it off in Settings or with `OPENVOCAB_ENABLED=false`.
 * **No gestures.** The hands are tracked (landmarks) but gestures (thumbs-up, pointing, …) are not classified.
 * **One person, one camera.** If several faces appear, the largest is used. Up to two hands are tracked, whoever they belong to.
-* **The physical hold-an-object tests were not run by me** (they need a person with real objects). I checked the logic with scripted tests, and ran the real pipeline on the real camera with the real hand and YOLO models (start-up, frame rate, CPU, hands entering and leaving the picture, camera release) — but with nobody holding a phone, bottle or book. Run the guided check above to see how it behaves with your objects.
+* **The physical hold-an-object tests were not run by me** (they need a person with real objects): neither the eight-scenario check nor the ten-object check. I checked the logic with scripted tests, ran the real pipeline on the real camera with the real hand, YOLO and open-vocabulary models (start-up, frame rate, CPU, memory, camera release) — but with nobody holding anything — and ran the open-vocabulary model on 30 public photos. Run the guided checks above to see how it behaves with your objects. The screen recorder was tested only against a scripted fake browser, not in Chrome or Edge.
 * **Lighting and angle matter.** Dark rooms, backlighting and extreme camera angles reduce accuracy.
 * **Not a safety device.** Do not use it to monitor drivers or operators of machinery.
 * **Preview rate.** Detection runs at about 12–15 frames per second; the dashboard preview refreshes about 5 times per second (Streamlit is not a video player). The OpenCV window is smoother.
@@ -342,6 +455,11 @@ These are properties of the method, not bugs to be fixed by tuning:
 | An object is never recognised | Only the 80 COCO classes can be named (see `OBJECTS_CLASSES`). Better light, the object 30–60 cm from the camera, not covered by your fingers; lower `OBJECTS_KNOWN_CONFIDENCE` (slider *Object name confidence*) to 0.35. |
 | It says "near your hand" but I am holding it | Fewer than two fingertips are visible inside the object's box (fingers behind it, hand covering it). Hold it so your fingertips are visible, or set `OBJECTS_HELD_MIN_FINGERTIPS=1`. |
 | It announces too often / not at all | Raise `ASSISTANT_COOLDOWN_SECONDS`; check the *Voice assistant* toggle (separate from *Voice alerts*) and the system volume. |
+| "Open vocabulary: downloading" for a long time | The first start downloads ≈ 600 MB from Hugging Face (about 3 minutes on a fast connection). It happens in the background; the rest of the app works meanwhile. Offline? Set `OPENVOCAB_ENABLED=false`. |
+| "Open vocabulary: unavailable" | The reason is shown next to the badge and in `logs/openvocab.log`. Common: no internet on the first run (the model is not downloaded yet), or not enough free memory (it needs about 1 GB). Everything else keeps working. |
+| The computer is slow with the dashboard open | Switch off *Open vocabulary* in Settings (frees ≈ 1 GB), or raise `OBJECTS_INFERENCE_INTERVAL_SECONDS`, or use `HANDS_FRAME_INTERVAL=2`. |
+| Recording does not start / no audio in the file | Use Chrome or Edge. Pick *Entire screen* and tick *Also share system audio* if you need the voice in the file; otherwise use OBS Studio. |
+| I changed the code or pulled an update but the dashboard looks the same | Stop the dashboard (Ctrl+C) and start it again: a running Streamlit server keeps the old code in memory. |
 | Lots of `INFO: [environment.cc...]` lines at start-up | Harmless native logging from MediaPipe's runtime. It cannot be silenced from Python. |
 | No voice | `python main.py --check` shows the voice result. Check the system volume and that Windows has a speech voice installed (*Settings → Time & language → Speech*). The app keeps working without voice. |
 | Always `DISTRACTED` / wrong head angles | Press *Recalibrate* (or `c`) while looking straight at the screen. Make sure only you are in front of the camera when monitoring starts. Raise the yaw/pitch limits for an off-centre camera. |
@@ -359,7 +477,7 @@ These are properties of the method, not bugs to be fixed by tuning:
 * **Real gaze estimation** from the iris landmarks MediaPipe already returns, plus an on-screen calibration routine.
 * **Phone *use* instead of presence**: the hand/object link now exists, so combine "holding a phone" with head pitch ("looking down at a phone").
 * **Hand gestures** (thumbs-up, pointing, a "stop" palm) on top of the existing hand landmarks, e.g. with MediaPipe's gesture recognizer.
-* **Your own objects**: fine-tune YOLO (or use an open-vocabulary detector) so "water bottle" and your own desk items can be named, replacing "Unknown Object".
+* **Better open-vocabulary recognition**: a faster or more accurate model (the one used here takes about 3 s per answer on a CPU and mislabels some objects), calibrated scores, and fine-tuning on your own desk items. A captioning fallback for objects outside the vocabulary was evaluated (Florence-2) and was too slow on a CPU.
 * **A better phone model**: YOLOv8s/m, or fine-tune on webcam-view phone images for the small, partly hidden phones the nano model misses.
 * **History page** in the dashboard that charts `logs/sessions.jsonl` over days.
 * **Wellbeing features**: blink-rate fatigue estimate, 20-20-20 eye-break reminders, posture detection with a pose model.
