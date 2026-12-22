@@ -142,6 +142,10 @@ Git Bash / macOS / Linux: activate with `source .venv/Scripts/activate` (Git Bas
 
 ### Dashboard (recommended for demos)
 
+**Easiest on Windows:** double-click **`run_dashboard.bat`** in the project folder. It uses the project's own Python (`.venv`), starts the dashboard, and the browser opens by itself once it is ready. Close its window (or press Ctrl+C in it) to stop.
+
+Or from a terminal:
+
 ```powershell
 streamlit run app/dashboard.py
 ```
