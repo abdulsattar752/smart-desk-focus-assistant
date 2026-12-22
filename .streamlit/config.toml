@@ -1,18 +1,20 @@
 # Streamlit configuration for the Smart Desk Focus Assistant dashboard.
-# Dark theme with green accents.  Colours live here (not in CSS) so every widget follows them.
+# Dark charcoal page, black surfaces, neon-green accents, white text.  Colours live here (not in CSS)
+# so every widget follows them.  Contrast (WCAG): white on charcoal 16.8:1, neon green on charcoal
+# 12.6:1, white button label on the primary green 4.6:1.
 
 [theme]
 base = "dark"
-# Primary buttons carry white text, so the primary colour is dark enough for AA contrast (5:1).
-primaryColor = "#15803d"
-backgroundColor = "#0b1210"
-secondaryBackgroundColor = "#121c19"
-textColor = "#e8f1ed"
-borderColor = "#27382f"
-linkColor = "#4ade80"
-# Bright green for ":green[...]" text and status icons on the dark background.
-greenColor = "#22c55e"
-greenTextColor = "#4ade80"
+# Primary buttons carry white text, so the fill is a deeper green than the neon accent (4.6:1 with white).
+primaryColor = "#00873a"
+backgroundColor = "#1b1e20"
+secondaryBackgroundColor = "#0a0a0a"
+textColor = "#ffffff"
+borderColor = "#2f3a35"
+# The neon accent: links, ":green[...]" text and the status icons.
+linkColor = "#39ff88"
+greenColor = "#39ff88"
+greenTextColor = "#39ff88"
 baseRadius = "10px"
 paddingTop = "2.5rem"
 paddingBottom = "2rem"
@@ -20,7 +22,7 @@ metricValueFontSize = "2rem"
 metricValueFontWeight = 650
 # Order matches the "time in each state" chart:
 # focused, distracted, drowsy, phone detected, no face.
-chartCategoricalColors = ["#22c55e", "#f59e0b", "#f97316", "#ef4444", "#9ca3af"]
+chartCategoricalColors = ["#39ff88", "#ffb02e", "#ff7a3d", "#ff5c6c", "#9aa4a0"]
 
 [server]
 # Privacy: serve the dashboard to this computer only. Streamlit's default is to listen on every network

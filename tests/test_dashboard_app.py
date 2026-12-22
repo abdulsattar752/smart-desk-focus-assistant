@@ -80,14 +80,18 @@ class TestIdle:
 
     def test_has_the_required_controls(self) -> None:
         at = run_app()
-        assert [t.label for t in at.toggle] == [
-            "Voice alerts",
-            "Phone detection",
-            "Hand tracking",
-            "Object recognition",
-            "Voice assistant",
-        ]
-        assert len(at.slider) == 11
+        assert sorted(t.label for t in at.toggle) == sorted(
+            [
+                "Voice assistant",
+                "Voice alerts",
+                "Automatic capture",
+                "Only objects in or near a hand",
+                "Phone detection",
+                "Hand tracking",
+                "Object recognition",
+            ]
+        )
+        assert len(at.slider) == 14
         assert at.number_input(key="camera_index").disabled is False
 
     def test_the_voice_assistant_has_its_own_switch_separate_from_focus_alerts(self) -> None:
@@ -103,7 +107,7 @@ class TestIdle:
     def test_privacy_and_honesty_notes_are_visible(self) -> None:
         at = run_app()
         captions = " ".join(c.value for c in at.caption)
-        assert "Nothing is recorded" in captions
+        assert "never recorded or uploaded" in captions
         assert "not true eye-gaze tracking" in captions
 
     def test_start_passes_the_current_controls_to_the_worker(self, worker: fakes.FakeWorker) -> None:
@@ -157,7 +161,7 @@ class TestRunning:
         assert metrics["Focus score"] == "75%"
         assert metrics["Distraction events"] == "2"
         assert metrics["Session time"] == "02:05"
-        assert [s.value for s in at.subheader] == ["Live Hand & Object Recognition", "Current session"]
+        assert [s.value for s in at.subheader] == ["Current session"]
 
     def test_camera_choice_is_locked_while_running(self, worker: fakes.FakeWorker) -> None:
         worker.state = running()
@@ -243,7 +247,7 @@ class TestRunning:
 
 
 class TestRecognitionSection:
-    """The "Live Hand & Object Recognition" section shown below the camera while monitoring."""
+    """The "Hand & Object Recognition" section shown below the camera while monitoring."""
 
     @pytest.fixture(autouse=True)
     def active(self, worker: fakes.FakeWorker) -> None:
@@ -255,7 +259,7 @@ class TestRecognitionSection:
         worker.state = running()
         at = run_app()
         assert not at.exception
-        assert "Live Hand & Object Recognition" in [s.value for s in at.subheader]
+        assert any("Hand & Object Recognition" in h.value for h in at.header)
         captions = [c.value for c in at.caption]
         for label in self.TILE_LABELS:
             assert label in captions, label

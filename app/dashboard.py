@@ -11,11 +11,16 @@ so the webcam loop can NOT live in the script.  Instead:
 
 * ``VisionWorker`` (``src/core/worker.py``) runs the camera + detectors on ONE
   background thread and publishes an immutable ``WorkerState`` (the *producer*).
-* The two ``@st.fragment(run_every=...)`` functions below only *read* that state
+* The ``@st.fragment(run_every=...)`` functions below only *read* that state
   a few times per second and draw it (the *consumers*).  Fragments refresh just
   their own part of the page, so moving a slider never restarts the camera.
 * Settings flow the other way through ``worker.update_settings`` and commands
-  such as "recalibrate" through ``worker.request_recalibration``.
+  such as "recalibrate" or "test voice" through ``worker.request_*``.
+* The screen recorder is a browser component (``app/components/``): it records in the
+  browser tab and never sends video to this server.
+
+The page has eight sections: Live AI Vision, Hand & Object Recognition, Focus Monitoring,
+Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings.
 
 The worker is created once per server process with ``st.cache_resource`` so
 every rerun talks to the same camera owner.  If the browser tab is closed the
@@ -39,25 +44,39 @@ configure_runtime()  # must run before torch / mediapipe are imported
 import atexit  # noqa: E402
 import logging  # noqa: E402
 import time  # noqa: E402
+from datetime import datetime  # noqa: E402
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from app.components.screen_recorder import screen_recorder  # noqa: E402
 from app.view_models import (  # noqa: E402
-    SLIDERS,
+    SECTIONS,
     STATE_STYLES,
+    ai_status_items,
     announcement_line,
     build_recognition_tiles,
     build_status_tiles,
     controls_from_settings,
+    detection_activity_line,
     distraction_breakdown,
     format_duration,
+    history_rows,
+    last_capture_line,
     recent_event_lines,
+    recognition_badges,
+    record_caption,
     settings_from_controls,
+    sliders_for,
+    storage_summary,
     time_by_state_rows,
+    welcome_message,
 )
+from src.alerts.announcer import voice_test_sentence  # noqa: E402
+from src.alerts.voice_alert import speak_test  # noqa: E402
+from src.core.activity import ActivityStore, shared_store  # noqa: E402
 from src.core.session_manager import SessionStats  # noqa: E402
 from src.core.worker import (  # noqa: E402
     STATUS_ERROR,
@@ -69,16 +88,26 @@ from src.core.worker import (  # noqa: E402
 )
 from src.utils.config import ConfigError, Settings, load_settings  # noqa: E402
 from src.utils.logger import configure_logging  # noqa: E402
+from src.utils.media import convert_to_mp4, find_ffmpeg  # noqa: E402
 
 logger = logging.getLogger("dashboard")
 
 APP_TITLE = "Smart Desk Focus Assistant"
 LIVE_REFRESH_S = 0.2  # preview / status refresh while running (about 5 updates per second)
+PANEL_REFRESH_S = 0.5  # tiles beside the preview
 STARTING_REFRESH_S = 0.5  # polling while models load and the camera opens
 SESSION_REFRESH_S = 1.0  # statistics panel
+GALLERY_REFRESH_S = 3.0  # the gallery and the history pick up new snapshots at this pace
+GALLERY_PAGE = 12  # pictures shown at first; "Show more" adds this many
+GALLERY_COLUMNS = 4
 # Browsers throttle timers in hidden tabs (about one tick per minute after a few minutes), so the
 # watchdog must be generous: it only exists to release the camera if the tab was really closed.
 HEARTBEAT_TIMEOUT_S = 180.0
+
+# Screen recorder (runs in the browser; see app/components/screen_recorder.py).
+RECORDING_FPS = 30
+RECORDING_MAX_MINUTES = 30
+RECORDING_BITRATE_MBPS = 2.5
 
 ATTENTION_CAVEAT = (
     "Attention is *estimated* from head direction and eye openness. It is not true eye-gaze tracking: "
@@ -110,6 +139,11 @@ def get_runtime_flags() -> dict[str, bool]:
     return {"auto_started": False}
 
 
+def get_store(settings: Settings) -> ActivityStore:
+    """The gallery's store: the very object the worker saves into (so deletes and saves cannot race)."""
+    return shared_store(settings.activity)
+
+
 def maybe_auto_start(worker: VisionWorker, base: Settings, settings: Settings) -> None:
     """Switch the camera on the first time the page opens after the server started.
 
@@ -128,10 +162,10 @@ def maybe_auto_start(worker: VisionWorker, base: Settings, settings: Settings) -
 
 
 # --------------------------------------------------------------------------- #
-# Sidebar: controls
+# Controls <-> settings
 # --------------------------------------------------------------------------- #
 def init_controls(base: Settings) -> None:
-    """Give every sidebar widget its starting value (once per browser session)."""
+    """Give every widget its starting value (once per browser session)."""
     for key, value in controls_from_settings(base).items():
         st.session_state.setdefault(key, value)
 
@@ -165,8 +199,11 @@ def sync_settings_to_worker(worker: VisionWorker, settings: Settings) -> None:
     st.session_state["applied_settings"] = settings
 
 
-def render_sidebar(worker: VisionWorker, base: Settings, settings: Settings, status: str) -> None:
-    """Start/stop, voice and phone toggles, camera choice and threshold sliders."""
+# --------------------------------------------------------------------------- #
+# Sidebar
+# --------------------------------------------------------------------------- #
+def render_sidebar(worker: VisionWorker, base: Settings, status: str) -> None:
+    """Start/stop, recalibrate, camera choice, the section index and the privacy notes."""
     active = worker.is_active
     with st.sidebar:
         st.markdown("### :material/tune: Controls")
@@ -175,8 +212,8 @@ def render_sidebar(worker: VisionWorker, base: Settings, settings: Settings, sta
             if st.button(
                 "Start monitoring", key="start_btn", type="primary", icon=":material/play_arrow:", width="stretch"
             ):
-                worker.start(settings)
-                st.session_state["applied_settings"] = settings
+                worker.start(current_settings(base))
+                st.session_state["applied_settings"] = current_settings(base)
                 st.rerun()
         else:
             if st.button("Stop monitoring", key="stop_btn", icon=":material/stop:", width="stretch"):
@@ -194,31 +231,6 @@ def render_sidebar(worker: VisionWorker, base: Settings, settings: Settings, sta
             help="Look straight at your screen, then press this. It re-learns what 'facing the screen' means "
             "for your seating position and camera angle.",
         )
-
-        st.toggle("Voice alerts", key="voice_enabled", help="Speak short reminders (offline text-to-speech).")
-        st.toggle(
-            "Phone detection",
-            key="phone_enabled",
-            help="Uses YOLOv8 to look for a phone in the camera view. Turn it off to save CPU.",
-        )
-        st.toggle(
-            "Hand tracking",
-            key="hands_enabled",
-            help="MediaPipe finds up to two hands and draws their landmarks. Needed to tell whether you are "
-            "holding an object. Turn it off to save CPU.",
-        )
-        st.toggle(
-            "Object recognition",
-            key="objects_enabled",
-            help="Names everyday objects (phone, bottle, book, cup, ...) with YOLOv8. Only the 80 COCO classes "
-            "can be named; anything else is not recognised.",
-        )
-        st.toggle(
-            "Voice assistant",
-            key="assistant_voice_enabled",
-            help="Speaks what it recognises, e.g. \u201cYou are holding a book.\u201d Separate from the focus "
-            "reminders above.",
-        )
         st.number_input(
             "Camera index",
             min_value=0,
@@ -229,29 +241,13 @@ def render_sidebar(worker: VisionWorker, base: Settings, settings: Settings, sta
             help="0 is the default webcam. Change it only while monitoring is stopped.",
         )
 
-        with st.expander("Detection thresholds", icon=":material/tune:"):
-            for spec in SLIDERS:
-                st.slider(
-                    spec.label,
-                    min_value=spec.minimum,
-                    max_value=spec.maximum,
-                    step=spec.step,
-                    key=spec.key,
-                    format=spec.fmt,
-                    help=spec.help,
-                )
-            st.button(
-                "Reset to defaults",
-                key="reset_btn",
-                icon=":material/restart_alt:",
-                on_click=reset_controls,
-                args=(base,),
-                width="stretch",
-            )
+        st.markdown("### :material/list: Sections")
+        st.markdown("\n".join(f"{number}. [{section.title}](#{section.anchor})" for number, section in enumerate(SECTIONS, 1)))
 
         st.caption(
-            ":material/lock: Video stays on this computer. Nothing is recorded or uploaded; only numeric "
-            "session summaries are written to `logs/sessions.jsonl`."
+            ":material/lock: Everything runs on this computer. The camera video is never recorded or uploaded. "
+            "Only numeric session summaries are written to `logs/sessions.jsonl`, and detection snapshots "
+            "(if switched on) stay in the local `activity/` folder."
         )
         if base.camera.auto_start:
             st.caption(
@@ -260,9 +256,6 @@ def render_sidebar(worker: VisionWorker, base: Settings, settings: Settings, sta
             )
 
 
-# --------------------------------------------------------------------------- #
-# Main area: live view
-# --------------------------------------------------------------------------- #
 def rerun_if_status_changed(status: str) -> None:
     """Refresh the whole page (sidebar buttons, refresh rates) when the worker changes status.
 
@@ -275,6 +268,15 @@ def rerun_if_status_changed(status: str) -> None:
         st.rerun()
 
 
+def section_header(index: int) -> None:
+    """The numbered header of one of the eight sections (it carries the anchor the sidebar links to)."""
+    section = SECTIONS[index]
+    st.header(f"{section.icon} {section.title}", anchor=section.anchor)
+
+
+# --------------------------------------------------------------------------- #
+# Section 1: Live AI Vision
+# --------------------------------------------------------------------------- #
 def render_idle() -> None:
     with st.container(border=True):
         st.markdown("### :material/videocam_off: Camera is off")
@@ -283,13 +285,13 @@ def render_idle() -> None:
             "webcam, which can take 10-15 seconds."
         )
         st.caption(ATTENTION_CAVEAT)
-        st.caption("**Live Hand & Object Recognition** appears here as soon as the camera is on.")
+        st.caption("**Hand & Object Recognition** appears below as soon as the camera is on.")
 
 
 def render_starting() -> None:
     with st.container(border=True):
         st.markdown("### :material/hourglass_top: Starting...")
-        st.write("Loading the face and phone models and opening the camera. This takes about 10-15 seconds.")
+        st.write("Loading the face, hand and object models and opening the camera. This takes about 10-15 seconds.")
         st.caption("The very first run also downloads about 10 MB of model files (one time only).")
         st.skeleton(height=240)
 
@@ -318,6 +320,14 @@ def frame_to_jpeg(frame_bgr: np.ndarray, quality: int = 75) -> bytes:
     return encoded.tobytes()
 
 
+def frame_to_png(frame_bgr: np.ndarray) -> bytes:
+    """Encode a BGR frame as PNG (the "download camera snapshot" button)."""
+    ok, encoded = cv2.imencode(".png", frame_bgr)
+    if not ok:
+        raise RuntimeError("Could not encode the snapshot")
+    return encoded.tobytes()
+
+
 def voice_caption(settings: Settings, state: WorkerState) -> str:
     result = state.result
     if not settings.alerts.enabled:
@@ -330,7 +340,8 @@ def voice_caption(settings: Settings, state: WorkerState) -> str:
     return f":material/volume_up: Last voice alert: \u201c{result.last_alert.message}\u201d ({ago:.0f} s ago)"
 
 
-def render_running(settings: Settings, state: WorkerState) -> None:
+def render_vision(settings: Settings, state: WorkerState) -> None:
+    """The camera picture with its overlay, the focus state, the AI status and what was last said and saved."""
     result = state.result
     assert result is not None
     snapshot = result.snapshot
@@ -358,55 +369,27 @@ def render_running(settings: Settings, state: WorkerState) -> None:
             width="stretch",
             alt=f"Live webcam preview with detection overlay. Current state: {snapshot.state.value.lower()}.",
         )
+        st.caption(
+            "Colours: **green** face and held objects \u00b7 **light blue** hands \u00b7 **amber** near a hand "
+            "\u00b7 **violet** unknown object \u00b7 **gray** still confirming. A trailing ? marks a guess."
+        )
     with details:
         with st.container(border=True):
             st.markdown(f"## :{style.color}[{style.icon} {snapshot.state.value}]")
             st.caption(f"{style.headline} In this state for {format_duration(snapshot.state_duration_s)}.")
 
-        tiles = build_status_tiles(snapshot, settings.phone.enabled)
-        grid = st.grid(2, min_column_width=120, gap="small", border=True)
-        for tile in tiles:
-            with grid.cell():
-                st.caption(tile.label)
-                st.markdown(f"**:{tile.color}[{tile.icon} {tile.value}]**")
-                st.caption(tile.detail)
-
-        eyes, attention = snapshot.eyes, snapshot.attention
-        ear = "n/a" if eyes.ear is None else f"{eyes.ear:.2f}"
-        yaw = "n/a" if attention.yaw is None else f"{attention.yaw:+.0f}\u00b0"
-        pitch = "n/a" if attention.pitch is None else f"{attention.pitch:+.0f}\u00b0"
-        st.caption(
-            f"Signals: EAR {ear} \u00b7 yaw {yaw} \u00b7 pitch {pitch} \u00b7 blinks {eyes.blink_count}"
-            f" \u00b7 {result.fps:.0f} fps \u00b7 {snapshot.processing_ms:.0f} ms/frame"
+        st.markdown(
+            "**AI status** "
+            + " ".join(f":{item.color}-badge[{item.name}: {item.state}]" for item in ai_status_items(snapshot, settings, result.voice_available))
         )
-        st.caption(voice_caption(settings, state))
-
-    render_recognition(settings, state)
-
-
-def render_recognition(settings: Settings, state: WorkerState) -> None:
-    """The "Live Hand & Object Recognition" section: hands, object, hand/object link and the voice assistant."""
-    result = state.result
-    assert result is not None
-    st.subheader("Live Hand & Object Recognition", anchor=False)
-
-    grid = st.grid(3, min_column_width=170, gap="small", border=True)
-    for tile in build_recognition_tiles(result.snapshot, settings, result.voice_available):
-        with grid.cell():
-            st.caption(tile.label)
-            st.markdown(f"**:{tile.color}[{tile.icon} {tile.value}]**")
-            st.caption(tile.detail)
-
-    st.caption(announcement_line(result.last_announcement, settings, result.voice_available, time.monotonic()))
-    st.caption(
-        "Only everyday objects from YOLOv8's 80 COCO classes can be named; anything else is not recognised "
-        "and a low-confidence object in your hand is shown as *Unknown Object*. \u201cHolding\u201d is estimated "
-        "from where your fingertips are in the image, not measured."
-    )
+        st.caption(f"Detection activity: {detection_activity_line(snapshot, settings)}")
+        st.caption(announcement_line(result.last_announcement, settings, result.voice_available, time.monotonic()))
+        st.caption(last_capture_line(result.last_capture, settings))
+        st.caption(f"{result.fps:.0f} fps \u00b7 {snapshot.processing_ms:.0f} ms/frame")
 
 
-def live_view(settings: Settings) -> None:
-    """Fragment body: banner, webcam preview and status tiles (refreshed several times per second)."""
+def vision_view(settings: Settings) -> None:
+    """Fragment body: banner, webcam preview and AI status (refreshed several times per second)."""
     state = get_worker().read()  # reading is also the "UI is still here" heartbeat
     rerun_if_status_changed(state.status)
 
@@ -415,14 +398,79 @@ def live_view(settings: Settings) -> None:
     elif state.status == STATUS_STARTING or (state.status == STATUS_RUNNING and state.result is None):
         render_starting()
     elif state.status == STATUS_RUNNING:
-        render_running(settings, state)
+        render_vision(settings, state)
     else:
         render_idle()
 
 
 # --------------------------------------------------------------------------- #
-# Main area: session statistics
+# Section 2: Hand & Object Recognition
 # --------------------------------------------------------------------------- #
+def render_recognition(settings: Settings, state: WorkerState) -> None:
+    """Status badges, hand/object tiles, the hand link and the voice assistant switch."""
+    result = state.result
+    assert result is not None
+
+    badges = recognition_badges(result.snapshot, settings)
+    if badges:
+        st.markdown(" ".join(badge.markdown for badge in badges))
+    else:
+        st.caption("Nothing to report yet: show a hand or an object to the camera.")
+
+    grid = st.grid(3, min_column_width=170, gap="small", border=True)
+    for tile in build_recognition_tiles(result.snapshot, settings, result.voice_available):
+        with grid.cell():
+            st.caption(tile.label)
+            st.markdown(f"**:{tile.color}[{tile.icon} {tile.value}]**")
+            st.caption(tile.detail)
+
+    st.caption(
+        "Only everyday objects from YOLOv8's 80 COCO classes can be named; anything else is not recognised "
+        "and a low-confidence object in your hand is shown as *Unknown Object*. \u201cHolding\u201d is estimated "
+        "from where your fingertips are in the image, not measured."
+    )
+
+
+def recognition_view(settings: Settings) -> None:
+    state = get_worker().read()
+    if state.status == STATUS_RUNNING and state.result is not None:
+        render_recognition(settings, state)
+    else:
+        st.caption("Hand and object recognition starts with the camera.")
+
+
+# --------------------------------------------------------------------------- #
+# Section 3: Focus Monitoring
+# --------------------------------------------------------------------------- #
+def render_focus_tiles(settings: Settings, state: WorkerState) -> None:
+    result = state.result
+    assert result is not None
+    snapshot = result.snapshot
+
+    tiles = build_status_tiles(snapshot, settings.phone.enabled)
+    grid = st.grid(4, min_column_width=140, gap="small", border=True)
+    for tile in tiles:
+        with grid.cell():
+            st.caption(tile.label)
+            st.markdown(f"**:{tile.color}[{tile.icon} {tile.value}]**")
+            st.caption(tile.detail)
+
+    eyes, attention = snapshot.eyes, snapshot.attention
+    ear = "n/a" if eyes.ear is None else f"{eyes.ear:.2f}"
+    yaw = "n/a" if attention.yaw is None else f"{attention.yaw:+.0f}\u00b0"
+    pitch = "n/a" if attention.pitch is None else f"{attention.pitch:+.0f}\u00b0"
+    st.caption(f"Signals: EAR {ear} \u00b7 yaw {yaw} \u00b7 pitch {pitch} \u00b7 blinks {eyes.blink_count}")
+    st.caption(voice_caption(settings, state))
+
+
+def focus_view(settings: Settings) -> None:
+    state = get_worker().read()
+    if state.status == STATUS_RUNNING and state.result is not None:
+        render_focus_tiles(settings, state)
+    else:
+        st.caption("Face, eye, head-direction and phone status appear here while the camera is on.")
+
+
 def render_stats(stats: SessionStats, live: bool) -> None:
     st.subheader("Current session" if live else "Last session", anchor=False)
 
@@ -487,15 +535,371 @@ def session_panel() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Page assembly
+# Section 4: Voice Assistant
 # --------------------------------------------------------------------------- #
-def refresh_interval(status: str, running: float) -> float | None:
-    """How often a fragment should refresh for a given worker status (``None`` = never)."""
-    if status == STATUS_RUNNING:
-        return running
-    if status == STATUS_STARTING:
-        return STARTING_REFRESH_S
-    return None
+def run_voice_test(worker: VisionWorker, settings: Settings) -> None:
+    """Say the test sentence: through the running session, or with a short-lived speaker when monitoring is off."""
+    sentence = voice_test_sentence(settings.assistant.user_name)
+    if worker.is_active:
+        worker.request_voice_test()
+        st.toast("Voice test sent. You should hear it in a moment.", icon=":material/volume_up:")
+        return
+    with st.spinner("Speaking..."):
+        ok, message = speak_test(settings.alerts, sentence)
+    if ok:
+        st.toast(message, icon=":material/volume_up:")
+    else:
+        st.error(message, icon=":material/volume_off:")
+
+
+def render_voice_controls(worker: VisionWorker, settings: Settings) -> None:
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.toggle(
+            "Voice assistant",
+            key="assistant_voice_enabled",
+            help="Speaks what it recognises, e.g. \u201cYou are holding a book.\u201d Separate from the focus "
+            "reminders below.",
+        )
+        st.toggle("Voice alerts", key="voice_enabled", help="Speak short focus reminders (offline text-to-speech).")
+        st.text_input(
+            "Your name",
+            key="user_name",
+            max_chars=60,
+            help="The assistant addresses you by this name. Leave it empty to be addressed without a name.",
+        )
+    with right:
+        for spec in sliders_for("voice"):
+            st.slider(
+                spec.label,
+                min_value=spec.minimum,
+                max_value=spec.maximum,
+                step=spec.step,
+                key=spec.key,
+                format=spec.fmt,
+                help=spec.help,
+            )
+    st.button(
+        "Test voice",
+        key="test_voice_btn",
+        icon=":material/record_voice_over:",
+        on_click=run_voice_test,
+        args=(worker, settings),
+        help="Speaks a short sentence with the current name, speed and volume. Works with the camera on or off.",
+    )
+
+
+def voice_status_view(settings: Settings) -> None:
+    """Fragment body: the last thing the assistant said (refreshed once per second)."""
+    state = get_worker().read()
+    result = state.result if state.status == STATUS_RUNNING else None
+    if result is None:
+        st.caption(announcement_line(None, settings, True, time.monotonic()))
+        return
+    st.caption(announcement_line(result.last_announcement, settings, result.voice_available, time.monotonic()))
+    st.caption(voice_caption(settings, state))
+
+
+# --------------------------------------------------------------------------- #
+# Section 5: Screen Recording
+# --------------------------------------------------------------------------- #
+def render_recording(worker: VisionWorker) -> None:
+    st.caption(
+        "Records this whole dashboard (camera view, boxes, status, charts) using your browser's screen capture. "
+        "The video stays in this browser tab until you press **Download recording**; nothing is uploaded or "
+        "saved by the app."
+    )
+    screen_recorder(
+        key="screen_recorder",
+        fps=RECORDING_FPS,
+        max_minutes=RECORDING_MAX_MINUTES,
+        bitrate_mbps=RECORDING_BITRATE_MBPS,
+    )
+
+    state = worker.read()
+    snapshot_ready = state.status == STATUS_RUNNING and state.result is not None
+    st.download_button(
+        "Download camera snapshot (PNG)",
+        data=lambda: frame_to_png(worker.read().result.frame) if worker.read().result is not None else b"",
+        file_name=f"smart-desk-focus-camera-{datetime.now():%Y-%m-%d_%H-%M-%S}.png",
+        mime="image/png",
+        key="camera_snapshot_btn",
+        icon=":material/photo_camera:",
+        on_click="ignore",
+        disabled=not snapshot_ready,
+        help="The current camera picture with the detection overlay. It is created when you click and is not stored.",
+    )
+
+    with st.expander("About recordings: audio, file type, MP4 and OBS Studio", icon=":material/info:"):
+        st.markdown(
+            f"""
+- **Permission.** Your browser asks what to share (this tab, a window or the entire screen) and shows its own
+  \u201csharing\u201d indicator. Pick **this browser tab** to record just the dashboard.
+- **Audio.** The voice assistant speaks through your speakers, not through the browser. It is only in the
+  recording if you choose **Entire screen** and tick **Also share system audio**. After each recording the
+  panel says whether an audio track was really captured; it never claims audio that is not there.
+- **File type.** Chrome and Edge record **MP4** when the browser supports it and **WebM** otherwise. The
+  panel shows which one you got.
+- **Length.** The recording is held in memory until you download it, so it stops by itself after
+  {RECORDING_MAX_MINUTES} minutes. Use **OBS Studio** for long sessions.
+- **No microphone.** The microphone is never used.
+"""
+        )
+
+    with st.expander("Convert a WebM recording to MP4 (optional, needs FFmpeg)", icon=":material/transform:"):
+        render_conversion()
+
+    with st.expander("Prefer OBS Studio?", icon=":material/movie:"):
+        st.markdown(
+            "OBS Studio is a free recorder that writes MP4 files and can include system audio and your "
+            "microphone. In OBS: **Sources \u2192 + \u2192 Window Capture** (pick the browser showing this dashboard), "
+            "then **Start Recording**. Use it for long sessions or when you need the voice in the file."
+        )
+
+
+def render_conversion() -> None:
+    ffmpeg = find_ffmpeg()
+    if ffmpeg is None:
+        st.info(
+            "FFmpeg is not installed on this computer, so WebM files cannot be converted here. Install it "
+            "(Windows: `winget install Gyan.FFmpeg`, then restart the dashboard) or record with OBS Studio, "
+            "which writes MP4 directly.",
+            icon=":material/info:",
+        )
+    else:
+        st.caption("FFmpeg found. The conversion runs on this computer; the video is not uploaded anywhere.")
+    uploaded = st.file_uploader("Choose a .webm recording", type=["webm"], key="webm_upload", disabled=ffmpeg is None)
+    if uploaded is None:
+        st.session_state.pop("mp4_result", None)
+        return
+    if st.button("Convert to MP4", key="convert_btn", icon=":material/transform:"):
+        with st.spinner("Converting... long recordings can take a few minutes."):
+            result = convert_to_mp4(uploaded.getvalue(), ffmpeg=ffmpeg)
+        st.session_state["mp4_result"] = (Path(uploaded.name).stem, result)
+    stored = st.session_state.get("mp4_result")
+    if stored is None:
+        return
+    stem, result = stored
+    if result.ok and result.data is not None:
+        st.success(result.message, icon=":material/check_circle:")
+        st.download_button(
+            "Download MP4",
+            data=result.data,
+            file_name=f"{stem}.mp4",
+            mime="video/mp4",
+            key="mp4_download",
+            icon=":material/download:",
+            on_click="ignore",
+        )
+    else:
+        st.error(result.message, icon=":material/error:")
+
+
+# --------------------------------------------------------------------------- #
+# Sections 6 and 7: Detection History, Captured Images Gallery
+# --------------------------------------------------------------------------- #
+def history_view(settings: Settings) -> None:
+    """Fragment body: a table of everything the gallery saved, newest first."""
+    store = get_store(settings)
+    records = store.records()
+    if not records:
+        st.caption(
+            "No detections yet. Hold an object in front of the camera: the first time it is recognised it "
+            "appears here and in the gallery."
+            if settings.activity.enabled
+            else "Automatic capture is off, so no detection history is kept. Switch it on in the gallery section."
+        )
+        return
+    rows = history_rows(records)
+    frame = pd.DataFrame(rows)
+    st.dataframe(frame, hide_index=True, width="stretch", height=min(420, 40 + 35 * len(rows)))
+    st.download_button(
+        "Download history (CSV)",
+        data=lambda: frame.to_csv(index=False),
+        file_name="smart-desk-focus-detections.csv",
+        mime="text/csv",
+        key="history_csv_btn",
+        icon=":material/download:",
+        on_click="ignore",
+    )
+
+
+def delete_one(store: ActivityStore, record_id: str) -> None:
+    store.delete([record_id])
+
+
+def ask_delete_all() -> None:
+    st.session_state["confirm_delete_all"] = True
+
+
+def cancel_delete_all() -> None:
+    st.session_state["confirm_delete_all"] = False
+
+
+def confirm_delete_all(store: ActivityStore) -> None:
+    store.delete_all()
+    st.session_state["confirm_delete_all"] = False
+    st.session_state["gallery_limit"] = GALLERY_PAGE
+
+
+def show_more() -> None:
+    st.session_state["gallery_limit"] = st.session_state.get("gallery_limit", GALLERY_PAGE) + GALLERY_PAGE
+
+
+def render_gallery_controls(settings: Settings) -> None:
+    """The capture switches (above the live gallery, so changing them never refreshes the pictures)."""
+    cols = st.columns([1, 1, 2], gap="large")
+    with cols[0]:
+        st.toggle(
+            "Automatic capture",
+            key="activity_enabled",
+            help="Saves a picture when a new object appears in your hand. Off = nothing is saved.",
+        )
+    with cols[1]:
+        st.toggle(
+            "Only objects in or near a hand",
+            key="activity_only_in_hand",
+            help="Off also saves objects that are only seen on the desk.",
+        )
+    with cols[2]:
+        for spec in sliders_for("gallery"):
+            st.slider(
+                spec.label, min_value=spec.minimum, max_value=spec.maximum, step=spec.step,
+                key=spec.key, format=spec.fmt, help=spec.help,
+            )
+    st.caption(
+        "Pictures are a **crop around your hand and the object**, not the whole camera frame"
+        + (" (the full frame is saved because `ACTIVITY_FULL_FRAME` is on)." if settings.activity.full_frame else ".")
+        + " They are stored only in the local `activity/` folder, which is excluded from git."
+    )
+
+
+def gallery_view(settings: Settings) -> None:
+    """Fragment body: the captured pictures with name, time, confidence and status."""
+    store = get_store(settings)
+    records = store.records()
+    count = len(records)
+
+    st.caption(storage_summary(count, store.total_bytes(), settings.activity.max_images))
+    actions = st.columns([1, 1, 3])
+    with actions[0]:
+        st.download_button(
+            "Download all (ZIP)",
+            data=store.zip_bytes,
+            file_name=f"smart-desk-focus-detections-{datetime.now():%Y-%m-%d_%H-%M-%S}.zip",
+            mime="application/zip",
+            key="zip_btn",
+            icon=":material/folder_zip:",
+            on_click="ignore",
+            disabled=count == 0,
+            help="All pictures plus a detections.csv with name, time, confidence and status.",
+        )
+    with actions[1]:
+        st.button(
+            "Delete all pictures",
+            key="delete_all_btn",
+            icon=":material/delete_forever:",
+            on_click=ask_delete_all,
+            disabled=count == 0,
+        )
+
+    if st.session_state.get("confirm_delete_all") and count:
+        with st.container(border=True):
+            st.warning(f"Permanently delete all {count} saved pictures from this computer?", icon=":material/warning:")
+            yes, no, _ = st.columns([1, 1, 3])
+            yes.button("Yes, delete all", key="confirm_delete_btn", type="primary", on_click=confirm_delete_all, args=(store,))
+            no.button("Cancel", key="cancel_delete_btn", on_click=cancel_delete_all)
+
+    if not count:
+        st.caption(
+            "The gallery is empty. A picture is saved the first time a new object is recognised in your hand."
+            if settings.activity.enabled
+            else "Automatic capture is off. Switch it on above to build a gallery."
+        )
+        return
+
+    limit = st.session_state.get("gallery_limit", GALLERY_PAGE)
+    for start in range(0, min(limit, count), GALLERY_COLUMNS):
+        columns = st.columns(GALLERY_COLUMNS)
+        for column, record in zip(columns, records[start : min(start + GALLERY_COLUMNS, limit)]):
+            with column, st.container(border=True):
+                data = store.image_bytes(record)
+                if data is None:
+                    st.caption("The picture file was removed.")
+                else:
+                    st.image(data, width="stretch", alt=f"Snapshot of {record.label} at {record.time_text}")
+                st.markdown(record_caption(record))
+                st.download_button(
+                    "Download",
+                    data=data or b"",
+                    file_name=record.image,
+                    mime="image/jpeg",
+                    key=f"dl_{record.id}",
+                    icon=":material/download:",
+                    on_click="ignore",
+                    disabled=data is None,
+                    width="stretch",
+                )
+                st.button(
+                    "Delete",
+                    key=f"del_{record.id}",
+                    icon=":material/delete:",
+                    on_click=delete_one,
+                    args=(store, record.id),
+                    width="stretch",
+                )
+    if count > limit:
+        st.button(f"Show more ({count - limit} older)", key="show_more_btn", on_click=show_more)
+
+
+# --------------------------------------------------------------------------- #
+# Section 8: Settings
+# --------------------------------------------------------------------------- #
+def render_settings(base: Settings) -> None:
+    detect, thresholds = st.columns([1, 2], gap="large")
+    with detect:
+        st.markdown("**Detectors**")
+        st.toggle(
+            "Phone detection",
+            key="phone_enabled",
+            help="Uses YOLOv8 to look for a phone in the camera view. Turn it off to save CPU.",
+        )
+        st.toggle(
+            "Hand tracking",
+            key="hands_enabled",
+            help="MediaPipe finds up to two hands and draws their landmarks. Needed to tell whether you are "
+            "holding an object. Turn it off to save CPU.",
+        )
+        st.toggle(
+            "Object recognition",
+            key="objects_enabled",
+            help="Names everyday objects (phone, bottle, book, cup, ...) with YOLOv8. Only the 80 COCO classes "
+            "can be named; anything else is not recognised.",
+        )
+    with thresholds:
+        with st.expander("Focus thresholds", icon=":material/tune:"):
+            for spec in sliders_for("focus"):
+                st.slider(
+                    spec.label, min_value=spec.minimum, max_value=spec.maximum, step=spec.step,
+                    key=spec.key, format=spec.fmt, help=spec.help,
+                )
+        with st.expander("Object recognition thresholds", icon=":material/category:"):
+            for spec in sliders_for("recognition"):
+                st.slider(
+                    spec.label, min_value=spec.minimum, max_value=spec.maximum, step=spec.step,
+                    key=spec.key, format=spec.fmt, help=spec.help,
+                )
+        st.button(
+            "Reset to defaults",
+            key="reset_btn",
+            icon=":material/restart_alt:",
+            on_click=reset_controls,
+            args=(base,),
+        )
+    st.caption(
+        "Changes apply immediately while the camera is running and last until you reload the page. "
+        "To change a default for good, edit `.env` (see `.env.example`)."
+    )
 
 
 def render_footer() -> None:
@@ -513,11 +917,27 @@ def render_footer() -> None:
   model names everyday objects from its 80 COCO classes. An object counts as *held* only when several
   fingertips lie inside its box and it is about hand-sized; *near* means the boxes touch or almost touch.
   A hand covering an object, or an object YOLO was not trained on, will be missed.
+- **Gallery:** a picture is saved when a new object appears in your hand, as a crop around the hand and
+  the object. Each entry stores the name, time, confidence and whether it was in your hand. Delete them any
+  time; they never leave this computer.
+- **Screen recording:** done by your browser, held in the tab until you download it.
 - **Focus score:** the share of tracked time spent in the FOCUSED state.
 - **Accuracy:** glasses, low light, an extreme camera angle or a hand covering the face can fool the
   detectors. Treat the result as a helpful estimate, not a measurement.
 """
         )
+
+
+# --------------------------------------------------------------------------- #
+# Page assembly
+# --------------------------------------------------------------------------- #
+def refresh_interval(status: str, running: float) -> float | None:
+    """How often a fragment should refresh for a given worker status (``None`` = never)."""
+    if status == STATUS_RUNNING:
+        return running
+    if status == STATUS_STARTING:
+        return STARTING_REFRESH_S
+    return None
 
 
 def main() -> None:
@@ -538,13 +958,38 @@ def main() -> None:
 
     status = worker.read().status
     st.session_state["seen_status"] = status
-    render_sidebar(worker, base, settings, status)
+    render_sidebar(worker, base, status)
 
     st.title(APP_TITLE, icon=":material/center_focus_strong:", anchor=False)
-    st.caption("Real-time focus monitoring with your webcam. Everything runs locally: no cloud, no recording.")
+    st.markdown(f"### :green[{welcome_message(settings.assistant.user_name)}]")
+    st.caption("Real-time focus monitoring with your webcam. Everything runs locally: no cloud, no uploads.")
 
-    st.fragment(live_view, run_every=refresh_interval(status, LIVE_REFRESH_S))(settings)
+    section_header(0)  # Live AI Vision
+    st.fragment(vision_view, run_every=refresh_interval(status, LIVE_REFRESH_S))(settings)
+
+    section_header(1)  # Hand & Object Recognition
+    st.fragment(recognition_view, run_every=refresh_interval(status, PANEL_REFRESH_S))(settings)
+
+    section_header(2)  # Focus Monitoring
+    st.fragment(focus_view, run_every=refresh_interval(status, PANEL_REFRESH_S))(settings)
     st.fragment(session_panel, run_every=refresh_interval(status, SESSION_REFRESH_S))()
+
+    section_header(3)  # Voice Assistant
+    render_voice_controls(worker, settings)
+    st.fragment(voice_status_view, run_every=refresh_interval(status, SESSION_REFRESH_S))(settings)
+
+    section_header(4)  # Screen Recording (outside any auto-refreshing fragment: a rerun must never reset it)
+    render_recording(worker)
+
+    section_header(5)  # Detection History
+    st.fragment(history_view, run_every=refresh_interval(status, GALLERY_REFRESH_S))(settings)
+
+    section_header(6)  # Captured Images Gallery
+    render_gallery_controls(settings)
+    st.fragment(gallery_view, run_every=refresh_interval(status, GALLERY_REFRESH_S))(settings)
+
+    section_header(7)  # Settings
+    render_settings(base)
     render_footer()
 
 

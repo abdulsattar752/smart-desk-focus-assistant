@@ -17,10 +17,35 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from src.alerts.announcer import AnnouncementRecord
+from src.core.activity import ActivityRecord
 from src.core.focus_engine import FocusSnapshot, FocusState
 from src.core.session_manager import SessionEvent, SessionStats
 from src.detection.hand_object import Association
 from src.utils.config import Settings
+
+# --------------------------------------------------------------------------- #
+# Page sections
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Section:
+    """One numbered section of the dashboard (its ``anchor`` is the target of the sidebar link)."""
+
+    anchor: str
+    title: str
+    icon: str
+
+
+SECTIONS: tuple[Section, ...] = (
+    Section("live-ai-vision", "Live AI Vision", ":material/videocam:"),
+    Section("hand-and-object-recognition", "Hand & Object Recognition", ":material/back_hand:"),
+    Section("focus-monitoring", "Focus Monitoring", ":material/center_focus_strong:"),
+    Section("voice-assistant", "Voice Assistant", ":material/record_voice_over:"),
+    Section("screen-recording", "Screen Recording", ":material/screen_record:"),
+    Section("detection-history", "Detection History", ":material/history:"),
+    Section("captured-images-gallery", "Captured Images Gallery", ":material/photo_library:"),
+    Section("settings", "Settings", ":material/settings:"),
+)
+
 
 # --------------------------------------------------------------------------- #
 # Overall focus state
@@ -261,6 +286,196 @@ def announcement_line(record: AnnouncementRecord | None, settings: Settings, voi
 
 
 # --------------------------------------------------------------------------- #
+# Welcome, recognition status badges, AI status, detection activity
+# --------------------------------------------------------------------------- #
+def welcome_message(user_name: str) -> str:
+    """``"Welcome, Abdul Sattar"`` (just ``"Welcome"`` when no name is configured)."""
+    name = user_name.strip()
+    return f"Welcome, {name}" if name else "Welcome"
+
+
+@dataclass(frozen=True)
+class Badge:
+    """A status badge: text (always shown, so colour is never the only signal) and a Streamlit colour."""
+
+    text: str
+    color: str
+
+    @property
+    def markdown(self) -> str:
+        return f":{self.color}-badge[{self.text}]"
+
+
+HAND_DETECTED = "HAND DETECTED"
+OBJECT_DETECTED = "OBJECT DETECTED"
+OBJECT_IN_HAND = "OBJECT IN HAND"
+OBJECT_NOT_ASSOCIATED = "OBJECT NOT ASSOCIATED WITH HAND"
+UNKNOWN_OBJECT = "UNKNOWN OBJECT"
+RECOGNITION_STATUSES = (HAND_DETECTED, OBJECT_DETECTED, OBJECT_IN_HAND, OBJECT_NOT_ASSOCIATED, UNKNOWN_OBJECT)
+
+
+def recognition_badges(snapshot: FocusSnapshot, settings: Settings) -> tuple[Badge, ...]:
+    """Which of the five recognition statuses apply right now (several can be true at once).
+
+    * ``HAND DETECTED``: at least one hand is tracked.
+    * ``OBJECT DETECTED``: at least one confirmed, named object is in view.
+    * ``OBJECT IN HAND``: the main object is held (fingertips inside it and hand-sized).
+    * ``OBJECT NOT ASSOCIATED WITH HAND``: an object is in view but it is neither held nor near a hand.
+    * ``UNKNOWN OBJECT``: something is in or near the hand that the app cannot name confidently.
+
+    A hand with nothing in it gives only ``HAND DETECTED``; an empty scene gives no badge.
+    """
+    rec = snapshot.recognition
+    badges: list[Badge] = []
+    if settings.hands.enabled and rec.hands.enabled and rec.hands.count:
+        badges.append(Badge(HAND_DETECTED, "green"))
+    named = [obj for obj in rec.objects if not obj.is_unknown]
+    if named:
+        badges.append(Badge(OBJECT_DETECTED, "green"))
+    primary = rec.primary
+    if primary is not None:
+        if primary.association is Association.HELD:
+            badges.append(Badge(OBJECT_IN_HAND, "green"))
+        elif primary.association is Association.NONE and not primary.is_unknown:
+            badges.append(Badge(OBJECT_NOT_ASSOCIATED, "blue"))
+        if primary.is_unknown:
+            badges.append(Badge(UNKNOWN_OBJECT, "violet"))
+    return tuple(badges)
+
+
+def detection_activity_line(snapshot: FocusSnapshot, settings: Settings) -> str:
+    """One sentence on what the detectors currently see: ``"1 hand, 2 objects (1 held)"``."""
+    rec = snapshot.recognition
+    hands = rec.hands.count if settings.hands.enabled and rec.hands.enabled else 0
+    objects = len(rec.objects)
+    held = sum(1 for obj in rec.objects if obj.association is Association.HELD)
+    near = sum(1 for obj in rec.objects if obj.association is Association.NEAR)
+    parts = [f"{hands} hand{'s' if hands != 1 else ''}", f"{objects} object{'s' if objects != 1 else ''}"]
+    extras = [text for text in (f"{held} held" if held else "", f"{near} near a hand" if near else "") if text]
+    line = ", ".join(parts)
+    if extras:
+        line += f" ({', '.join(extras)})"
+    if rec.candidates:
+        line += f"; confirming {len(rec.candidates)} more"
+    return line
+
+
+def last_capture_line(record: ActivityRecord | None, settings: Settings) -> str:
+    """The "last saved picture" caption for the live view."""
+    if not settings.activity.enabled:
+        return ":material/photo_camera: Automatic picture capture is off."
+    if record is None:
+        return ":material/photo_camera: No picture saved yet. A new object in your hand is saved to the gallery."
+    return (
+        f":material/photo_camera: Last picture saved: {record_title(record)} {record.confidence:.0%} "
+        f"at {record.time_text} ({record_status_text(record).lower()})."
+    )
+
+
+@dataclass(frozen=True)
+class AiStatusItem:
+    """The health of one part of the AI pipeline."""
+
+    name: str
+    state: str
+    color: str
+
+
+def ai_status_items(snapshot: FocusSnapshot, settings: Settings, voice_available: bool) -> tuple[AiStatusItem, ...]:
+    """Ready / off / unavailable for the face, hand, object and voice parts of the pipeline."""
+    rec = snapshot.recognition
+    items = [AiStatusItem("Face & focus", "ready", "green")]
+
+    if not settings.hands.enabled:
+        items.append(AiStatusItem("Hands", "off", "gray"))
+    elif not rec.hands.enabled:
+        items.append(AiStatusItem("Hands", "unavailable", "red"))
+    else:
+        items.append(AiStatusItem("Hands", "ready", "green"))
+
+    if not settings.objects.enabled:
+        items.append(AiStatusItem("Objects", "off", "gray"))
+    elif not rec.objects_enabled:
+        items.append(AiStatusItem("Objects", "unavailable", "red"))
+    else:
+        items.append(AiStatusItem("Objects", "ready", "green"))
+
+    if not settings.assistant.voice_enabled and not settings.alerts.enabled:
+        items.append(AiStatusItem("Voice", "off", "gray"))
+    elif not voice_available:
+        items.append(AiStatusItem("Voice", "unavailable", "red"))
+    else:
+        items.append(AiStatusItem("Voice", "ready", "green"))
+    return tuple(items)
+
+
+# --------------------------------------------------------------------------- #
+# Detection history and the captured-images gallery
+# --------------------------------------------------------------------------- #
+STATUS_WORDS = {"confirmed": "Confirmed", "uncertain": "Uncertain guess", "unknown": "Unknown object"}
+STATUS_COLORS = {"confirmed": "green", "uncertain": "orange", "unknown": "violet"}
+ASSOCIATION_WORDS = {"held": "Held in hand", "near": "Near the hand", "none": "Not near a hand"}
+
+
+def record_title(record: ActivityRecord) -> str:
+    """``"Mobile Phone"`` -- the name as it was spoken, capitalised for display."""
+    return record.label.title() if record.label else "Object"
+
+
+def record_status_text(record: ActivityRecord) -> str:
+    return STATUS_WORDS.get(record.status, record.status.title())
+
+
+def record_hand_text(record: ActivityRecord) -> str:
+    return ASSOCIATION_WORDS.get(record.association, "Not near a hand")
+
+
+def record_caption(record: ActivityRecord) -> str:
+    """The text under a gallery picture: name, time, confidence and status."""
+    return (
+        f"**{record_title(record)}** \u00b7 {record.confidence:.0%}\n\n"
+        f"{record.date_text} {record.time_text} \u00b7 :{STATUS_COLORS.get(record.status, 'gray')}[{record_status_text(record)}]"
+        f" \u00b7 {record_hand_text(record)}"
+    )
+
+
+def history_rows(records: Iterable[ActivityRecord], limit: int = 200) -> list[dict[str, Any]]:
+    """Table rows for "Detection History" (newest first, at most ``limit``)."""
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        rows.append(
+            {
+                "Date": record.date_text,
+                "Time": record.time_text,
+                "Object": record_title(record),
+                "Confidence": f"{record.confidence:.0%}",
+                "Status": record_status_text(record),
+                "Hand": record_hand_text(record),
+                "Recognised by": "Open-vocabulary model" if record.source == "openvocab" else "YOLOv8",
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def format_bytes(size: int) -> str:
+    """``1536`` -> ``"1.5 KB"``."""
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"  # pragma: no cover - the loop always returns
+
+
+def storage_summary(count: int, total_bytes: int, max_images: int) -> str:
+    """``"3 pictures \u00b7 412.0 KB on disk (the oldest are removed beyond 200)"``."""
+    noun = "picture" if count == 1 else "pictures"
+    return f"{count} {noun} \u00b7 {format_bytes(total_bytes)} on disk (the oldest are removed beyond {max_images})"
+
+
+# --------------------------------------------------------------------------- #
 # Session statistics
 # --------------------------------------------------------------------------- #
 
@@ -316,6 +531,12 @@ CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "hands_enabled": ("hands", "enabled"),
     "objects_enabled": ("objects", "enabled"),
     "assistant_voice_enabled": ("assistant", "voice_enabled"),
+    "user_name": ("assistant", "user_name"),
+    "speech_rate": ("alerts", "speech_rate"),
+    "speech_volume": ("alerts", "volume"),
+    "activity_enabled": ("activity", "enabled"),
+    "activity_only_in_hand": ("activity", "only_in_hand"),
+    "activity_cooldown_s": ("activity", "capture_cooldown_seconds"),
     "ear_threshold": ("eyes", "ear_threshold"),
     "prolonged_closure_s": ("eyes", "prolonged_closure_seconds"),
     "yaw_threshold_deg": ("attention", "yaw_threshold_deg"),
@@ -378,9 +599,37 @@ SLIDERS: tuple[SliderSpec, ...] = (
         "The same spoken announcement is not repeated within this time. A different object is announced at once.",
         "%d",
     ),
+    SliderSpec(
+        "speech_rate", "Speech rate (words per minute)", 100, 260, 10,
+        "How fast the offline voice speaks. Applies to focus reminders and object announcements.", "%d",
+    ),
+    SliderSpec(
+        "speech_volume", "Speech volume", 0.1, 1.0, 0.05,
+        "Volume of the offline voice, relative to your system volume.", "%.2f",
+    ),
+    SliderSpec(
+        "activity_cooldown_s", "Same object saved again after (s)", 2.0, 120.0, 1.0,
+        "A snapshot of the same object is not saved again within this time.", "%d",
+    ),
 )
 
+# Which sliders belong to which part of the "Settings" section.
+SLIDER_GROUPS: dict[str, tuple[str, ...]] = {
+    "focus": (
+        "ear_threshold", "prolonged_closure_s", "yaw_threshold_deg", "pitch_threshold_deg",
+        "look_away_s", "phone_confidence", "phone_confirm", "alert_cooldown_s",
+    ),
+    "recognition": ("object_confidence", "object_interval_s"),
+    "voice": ("assistant_cooldown_s", "speech_rate", "speech_volume"),
+    "gallery": ("activity_cooldown_s",),
+}
+
 _SLIDER_BY_KEY = {spec.key: spec for spec in SLIDERS}
+
+
+def sliders_for(group: str) -> tuple[SliderSpec, ...]:
+    """The slider definitions of one settings group (see :data:`SLIDER_GROUPS`)."""
+    return tuple(_SLIDER_BY_KEY[key] for key in SLIDER_GROUPS[group])
 
 
 def _clamp(value: float, spec: SliderSpec) -> float:

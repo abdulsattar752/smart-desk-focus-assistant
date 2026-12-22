@@ -122,6 +122,7 @@ class FakeWorker:
         self.updated_with: list[Settings] = []
         self.stops = 0
         self.recalibrations = 0
+        self.voice_tests = 0
         self.reads = 0
 
     @property
@@ -146,6 +147,9 @@ class FakeWorker:
 
     def request_recalibration(self) -> None:
         self.recalibrations += 1
+
+    def request_voice_test(self) -> None:
+        self.voice_tests += 1
 
 
 WORKER = FakeWorker()  # the dashboard script imports this module, so the test and the page share it
