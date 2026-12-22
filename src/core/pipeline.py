@@ -27,6 +27,7 @@ from src.core.session_manager import SessionManager, SessionStats
 from src.utils.camera import Camera
 from src.utils.config import Settings
 from src.utils.drawing import draw_overlay
+from src.utils.picture import PictureAdjustment, PictureEnhancer
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class FrameResult:
         voice_available: Whether the speech engine is running.
         last_announcement: The most recent object announcement that was queued, if any.
         last_capture: The most recent detection snapshot saved to the gallery, if any.
+        picture: What the automatic brightness / colour clean-up did to this frame (``None`` if unknown).
     """
 
     frame: np.ndarray
@@ -54,6 +56,7 @@ class FrameResult:
     voice_available: bool
     last_announcement: AnnouncementRecord | None = None
     last_capture: ActivityRecord | None = None
+    picture: PictureAdjustment | None = None
 
 
 class MonitoringPipeline:
@@ -65,6 +68,7 @@ class MonitoringPipeline:
         engine: Optional pre-built focus engine.
         session: Optional pre-built session manager.
         voice: Optional pre-built voice alert manager.
+        picture: Optional pre-built picture enhancer.
         clock: Monotonic time source.
     """
 
@@ -78,6 +82,7 @@ class MonitoringPipeline:
         voice: VoiceAlertManager | None = None,
         announcer: ObjectAnnouncer | None = None,
         activity: ActivityRecorder | None = None,
+        picture: PictureEnhancer | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
@@ -88,6 +93,7 @@ class MonitoringPipeline:
         self._voice = voice or VoiceAlertManager(settings.alerts)
         self._announcer = announcer or ObjectAnnouncer(settings.assistant)
         self._activity = activity or ActivityRecorder(settings.activity)
+        self._picture = picture or PictureEnhancer(settings.picture)
         self._voice_test_pending = False
         self._running = False
         self._fps = 0.0
@@ -131,6 +137,8 @@ class MonitoringPipeline:
             raise
 
         self._engine.start_session()
+        self._picture.update_config(self._settings.picture)
+        self._picture.reset()
         self._voice.reset()
         self._announcer.reset()
         self._activity.reset()
@@ -174,6 +182,7 @@ class MonitoringPipeline:
         self._voice.set_enabled(settings.alerts.enabled)
         self._announcer.update_config(settings.assistant)
         self._activity.update_config(settings.activity)
+        self._picture.update_config(settings.picture)
 
     def recalibrate(self) -> None:
         """Re-learn the "looking at the screen" head pose."""
@@ -192,7 +201,7 @@ class MonitoringPipeline:
             CameraError: if the camera stops delivering frames.
         """
         self._wait_for_slot()
-        frame = self._camera.read()
+        frame = self._picture.apply(self._camera.read())  # brightness / colour first, so everything below sees the same picture
         now = self._clock()
 
         snapshot = self._engine.process(frame, now)
@@ -218,6 +227,7 @@ class MonitoringPipeline:
             voice_available=self._voice.available,
             last_announcement=self._announcer.last_record,
             last_capture=self._activity.last_record,
+            picture=self._picture.adjustment,
         )
 
     # ------------------------------------------------------------------ #

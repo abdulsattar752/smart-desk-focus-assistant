@@ -70,6 +70,26 @@ class CameraConfig:
 
 
 @dataclass(frozen=True)
+class PictureConfig:
+    """Automatic picture clean-up applied to every camera frame (brightness and colour).
+
+    Many webcams leave the picture dark and dull indoors.  When this is on, each frame is metered
+    and gently brightened toward ``brightness``, a strong colour cast is reduced and the colours are
+    given a little more life.  It only changes how the picture looks; it never moves anything
+    (face landmarks, boxes and hands are all found on the corrected frame, so they line up).
+    """
+
+    enabled: bool = True
+    brightness: float = 0.44  # target average brightness of the middle of the picture, 0..1 (0.44 = a normal indoor photo)
+    color: float = 1.12  # colour strength: 1.0 = unchanged, above 1 = more vivid
+    white_balance: bool = True  # reduce a strong colour cast (a yellow lamp, a blue screen glow)
+
+    def __post_init__(self) -> None:
+        _require(0.25 <= self.brightness <= 0.70, "PICTURE_BRIGHTNESS must be within 0.25..0.70")
+        _require(0.5 <= self.color <= 1.6, "PICTURE_COLOR must be within 0.5..1.6")
+
+
+@dataclass(frozen=True)
 class FaceConfig:
     """MediaPipe FaceLandmarker settings."""
 
@@ -351,6 +371,7 @@ class Settings:
     """All configuration sections bundled together."""
 
     camera: CameraConfig = field(default_factory=CameraConfig)
+    picture: PictureConfig = field(default_factory=PictureConfig)
     face: FaceConfig = field(default_factory=FaceConfig)
     eyes: EyeConfig = field(default_factory=EyeConfig)
     attention: AttentionConfig = field(default_factory=AttentionConfig)
@@ -449,6 +470,7 @@ def load_settings(
 
     sections = {
         "camera": CameraConfig,
+        "picture": PictureConfig,
         "face": FaceConfig,
         "eyes": EyeConfig,
         "attention": AttentionConfig,

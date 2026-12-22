@@ -25,6 +25,7 @@ from app.view_models import (
     format_duration,
     greeting_title,
     hero_chips,
+    picture_note,
     recent_event_lines,
     record_caption,
     settings_from_controls,
@@ -154,6 +155,58 @@ class TestHeroChips:
     def test_every_chip_is_a_streamlit_badge(self) -> None:
         for chip in hero_chips(STATUS_RUNNING, self.settings()):
             assert chip.markdown.startswith(":") and chip.markdown.endswith("]") and "-badge[" in chip.markdown
+
+
+class TestPictureNote:
+    def test_nothing_is_said_when_the_picture_is_untouched(self) -> None:
+        from src.utils.picture import PictureAdjustment
+
+        assert picture_note(None) == ""
+        assert picture_note(PictureAdjustment(0.5, 1.0, (1.0, 1.0, 1.0))) == ""
+        assert picture_note(PictureAdjustment(0.5, 0.98, (1.0, 1.0, 1.0))) == ""  # a lift of under 5 % is not worth a line
+
+    def test_a_lift_is_reported_in_percent(self) -> None:
+        from src.utils.picture import PictureAdjustment
+
+        note = picture_note(PictureAdjustment(0.28, 0.65, (1.0, 1.0, 1.0)))
+        assert note.startswith("Picture auto-adjusted: brightened by about ") and note.endswith("%.")
+
+    def test_a_colour_cast_correction_is_reported(self) -> None:
+        from src.utils.picture import PictureAdjustment
+
+        assert picture_note(PictureAdjustment(0.5, 1.0, (1.1, 1.0, 0.9))) == "Picture auto-adjusted: colour cast reduced."
+
+    def test_both_are_listed(self) -> None:
+        from src.utils.picture import PictureAdjustment
+
+        note = picture_note(PictureAdjustment(0.28, 0.65, (1.1, 1.0, 0.9)))
+        assert "brightened" in note and "colour cast reduced" in note
+
+
+class TestPictureControls:
+    def test_the_controls_map_to_the_picture_section(self) -> None:
+        for key, field in [("picture_enabled", "enabled"), ("picture_white_balance", "white_balance"), ("picture_brightness", "brightness"), ("picture_color", "color")]:
+            assert CONTROL_FIELDS[key] == ("picture", field)
+
+    def test_the_sliders_start_at_the_configured_values(self) -> None:
+        values = controls_from_settings(Settings())
+        assert values["picture_brightness"] == pytest.approx(0.44) and values["picture_color"] == pytest.approx(1.12)
+        assert values["picture_enabled"] is True and values["picture_white_balance"] is True
+
+    def test_slider_ranges_are_inside_what_the_config_accepts(self) -> None:
+        from app.view_models import sliders_for
+
+        for spec in sliders_for("picture"):
+            low, high = spec.minimum, spec.maximum
+            field = CONTROL_FIELDS[spec.key][1]
+            for value in (low, high):
+                Settings().updated("picture", **{field: value})  # must not raise
+
+    def test_a_changed_control_reaches_the_settings(self) -> None:
+        values = controls_from_settings(Settings())
+        values.update(picture_enabled=False, picture_brightness=0.55)
+        result = settings_from_controls(Settings(), values)
+        assert result.picture.enabled is False and result.picture.brightness == 0.55
 
 
 class TestRecordCaption:

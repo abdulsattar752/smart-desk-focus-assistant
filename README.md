@@ -41,7 +41,7 @@ Also:
 * **Voice alerts** (offline, `pyttsx3`): "Please focus on your work.", "You are looking away.", "Please put your phone away.", "Please keep your eyes open." Per-alert cool-down so it never nags; speaking never blocks the video.
 * **Voice assistant** (new, same offline voice): "You are holding a mobile phone.", "I detected a cup near your hand.", "Unknown object detected." Once per appearance, 5 s configurable cool-down, announces again when the object changes, own ON/OFF switch.
 * **Camera starts automatically** (new): `python main.py` and the dashboard switch the webcam on when they start (`CAMERA_AUTO_START=false` turns the dashboard's auto-start off). The camera is always released on stop or exit.
-* **Streamlit dashboard** (charcoal / black / neon-green) with **eight sections**: Live Monitoring, Live Hand & Object Recognition, Voice Assistant, Screen Recording, Detection History, Captured Images (gallery), Settings and About / Privacy. See [Running it](#running-it).
+* **Streamlit dashboard** (charcoal / black / neon-green) with **eight sections**: Live AI Vision, Hand & Object Recognition, Focus Monitoring, Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings. See [Running it](#running-it).
 * **Personalised voice**: "Abdul Sattar, you are holding a mobile phone." The name, speech rate and volume are settings; a **Test voice** button speaks a sample.
 * **Screen recorder** in the browser (start / stop, timer, download, screenshot) and a **gallery** of the pictures taken when an object appears in your hand (download one or all as a ZIP, delete one or all).
 * **Command-line mode** with an OpenCV window (`python main.py`) and a one-command self-test (`python main.py --check`).
@@ -179,6 +179,8 @@ Keys in the window: `q` / `Esc` quit · `c` recalibrate · `v` focus-alert voice
 * Only one program can use the camera at a time: close Teams/Zoom/browser tabs that are using it.
 * Windows must allow camera access for desktop apps: *Settings → Privacy & security → Camera*.
 * Sit about an arm's length from the screen, face the camera, and make sure your face is lit from the front. A window behind you makes the face dark and detection worse.
+* **Picture quality.** Most webcams leave an indoor picture dark and dull, and this one is only 720p at best. Switched on by default, **Improve picture** (Settings → Picture) meters the middle of every frame, lifts a dark picture toward `PICTURE_BRIGHTNESS`, gently reduces a strong yellow or blue cast and adds a little colour. It runs *before* the detectors, so landmarks, boxes and the saved gallery pictures all use the improved picture. It does not change skin tone on purpose: the whole middle of the picture is metered, not the face, and small colour casts are left to the camera so faces are not turned grey. **It cannot add detail the sensor never captured.** Digital brightening also lifts the noise, so a lamp in front of you is still the best fix. Measured on the project's test machine: about 3 ms per 640×480 frame (7 ms at 1280×720), no change in frames per second, and on that machine's dim desk the middle of the picture went from about 46 to about 93 (out of 255). The dashboard says "Picture auto-adjusted…" under the preview when it is working.
+* The camera is opened at 640×480. A 1280×720 picture (`CAMERA_WIDTH=1280`, `CAMERA_HEIGHT=720`) costs about 10 ms more per frame and is not visibly sharper in the dashboard, where the preview is shown about 550 px wide.
 * Opening a camera takes 2–5 seconds on many laptops; this is the driver, not the app.
 
 ## How the models are loaded and downloaded
@@ -316,6 +318,9 @@ Defaults live in [src/utils/config.py](src/utils/config.py) (every value is vali
 | `ATTENTION_LOOK_AWAY_SECONDS` | 2.0 | looking away this long = distracted |
 | `PHONE_CONFIDENCE` | 0.35 | minimum YOLO confidence |
 | `ALERTS_COOLDOWN_SECONDS` | 20 | minimum gap between the same alert |
+| `PICTURE_ENABLED` | true | automatic brightness and colour clean-up of the camera picture |
+| `PICTURE_BRIGHTNESS` / `PICTURE_COLOR` | 0.44 / 1.12 | target brightness of the middle of the picture (0.25–0.70) / colour strength (1.0 = unchanged) |
+| `PICTURE_WHITE_BALANCE` | true | reduce a strong colour cast (small ones are left alone) |
 | `CAMERA_AUTO_START` | true | the dashboard switches the camera on when it first opens (`main.py` always starts at once) |
 | `HANDS_ENABLED` / `HANDS_MAX_HANDS` | true / 2 | hand tracking on/off; 1 or 2 hands |
 | `HANDS_FRAME_INTERVAL` | 1 | run the hand model on every Nth frame (2 saves CPU) |

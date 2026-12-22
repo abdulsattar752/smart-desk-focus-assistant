@@ -153,6 +153,18 @@ class TestStructure:
             if section.blurb:
                 assert section.blurb in captions
 
+    def test_the_preview_says_when_the_picture_was_auto_adjusted(self, worker: fakes.FakeWorker) -> None:
+        import dataclasses
+
+        from src.utils.picture import PictureAdjustment
+
+        worker.active = True
+        state = running()
+        worker.state = dataclasses.replace(state, result=dataclasses.replace(state.result, picture=PictureAdjustment(0.2, 0.6, (1.0, 1.0, 1.0))))
+        assert "Picture auto-adjusted: brightened by about" in "\n".join(c.value for c in run_app().caption)
+        worker.state = running()  # no adjustment reported: nothing is claimed
+        assert "Picture auto-adjusted" not in "\n".join(c.value for c in run_app().caption)
+
     def test_the_hero_shows_the_camera_state_chips(self, worker: fakes.FakeWorker) -> None:
         assert "Camera off" in markdown_text(run_app())
         worker.active = True

@@ -256,6 +256,70 @@ class TestPipeline:
         assert pipeline.settings is new
 
 
+class TestPictureCleanUp:
+    """Brightness / colour correction happens before any detector sees the frame."""
+
+    DARK = 60
+
+    @pytest.fixture
+    def setup(self, tmp_path: Path, virtual_sleep):
+        pipeline, camera, _, face, _, clock, _ = build(tmp_path)
+        virtual_sleep(clock)
+        camera.read = lambda: np.full((480, 640, 3), self.DARK, dtype=np.uint8)
+        seen: list[float] = []
+        original = face.detect
+        face.detect = lambda frame, now: (seen.append(float(frame.mean())), original(frame, now))[1]
+        return pipeline, seen
+
+    def test_a_dark_camera_picture_is_brightened_before_detection(self, setup) -> None:
+        pipeline, seen = setup
+        pipeline.start()
+        for _ in range(40):
+            pipeline.step()
+        assert seen[-1] > self.DARK + 30
+
+    def test_switched_off_the_detectors_see_the_cameras_own_picture(self, setup) -> None:
+        pipeline, seen = setup
+        pipeline.apply_settings(pipeline.settings.updated("picture", enabled=False))
+        pipeline.start()
+        for _ in range(10):
+            pipeline.step()
+        assert all(mean == self.DARK for mean in seen)
+
+    def test_the_frame_result_says_what_was_done(self, setup) -> None:
+        pipeline, _ = setup
+        pipeline.start()
+        for _ in range(40):
+            result = pipeline.step()
+        assert result.picture is not None and result.picture.lift_percent > 20
+
+    def test_the_switch_works_while_running(self, setup) -> None:
+        pipeline, seen = setup
+        pipeline.start()
+        for _ in range(10):
+            pipeline.step()
+        assert seen[-1] > self.DARK
+        pipeline.apply_settings(pipeline.settings.updated("picture", enabled=False))
+        pipeline.step()
+        assert seen[-1] == self.DARK
+        pipeline.apply_settings(pipeline.settings.updated("picture", enabled=True))
+        pipeline.step()
+        assert seen[-1] > self.DARK
+
+    def test_a_new_session_meters_the_scene_from_scratch(self, setup) -> None:
+        pipeline, _ = setup
+        pipeline._camera.read = lambda: np.full((480, 640, 3), self.DARK, dtype=np.uint8)
+        pipeline.start()
+        for _ in range(30):
+            settled = pipeline.step()
+        assert settled.picture.gamma < 0.8  # a clear lift for the dark room
+        pipeline.stop()
+        pipeline._camera.read = lambda: np.full((480, 640, 3), 190, dtype=np.uint8)  # next session: a bright room
+        pipeline.start()
+        first = pipeline.step()
+        assert first.picture.gamma == 1.0  # metered afresh: not eased out of the previous session's lift
+
+
 # --------------------------------------------------------------------------- #
 # Voice assistant flow through the pipeline (scripted recognition results, fake voice)
 # --------------------------------------------------------------------------- #

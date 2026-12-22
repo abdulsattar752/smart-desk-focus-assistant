@@ -10,6 +10,7 @@ Every frame goes through the same chain, whichever interface is used. Read the c
 MonitoringPipeline.step()                              src/core/pipeline.py
  ├─ _wait_for_slot()            sleep so we run at ~15 fps and do not burn CPU
  ├─ Camera.read()               one mirrored BGR frame                      src/utils/camera.py
+ ├─ PictureEnhancer.apply()     brightness + colour clean-up (before any detector)   src/utils/picture.py
  ├─ FocusEngine.process()                                                   src/core/focus_engine.py
  │   ├─ FaceTracker.detect()            478 face landmarks or None          src/detection/face_tracking.py
  │   ├─ compute_ear()                   Eye Aspect Ratio of each eye        src/detection/eye_tracking.py

@@ -71,6 +71,7 @@ from app.view_models import (  # noqa: E402
     hero_chips,
     history_rows,
     last_capture_line,
+    picture_note,
     recent_event_lines,
     recognition_badges,
     recognition_note,
@@ -356,7 +357,7 @@ def render_error(state: WorkerState) -> None:
         )
 
 
-def frame_to_jpeg(frame_bgr: np.ndarray, quality: int = 75) -> bytes:
+def frame_to_jpeg(frame_bgr: np.ndarray, quality: int = 90) -> bytes:
     """Encode a BGR frame as JPEG in memory.
 
     Doing it with OpenCV is several times faster than letting Streamlit convert the
@@ -422,6 +423,9 @@ def render_vision(settings: Settings, state: WorkerState) -> None:
             "Colours: **green** face and held objects \u00b7 **light blue** hands \u00b7 **amber** near a hand "
             "\u00b7 **violet** unknown object \u00b7 **gray** still confirming. A trailing ? marks a guess."
         )
+        note = picture_note(result.picture)
+        if note:
+            st.caption(f":material/photo_camera: {note}")
     with details:
         with st.container(border=True):
             st.markdown(f"## :{style.color}[{style.icon} {snapshot.state.value}]")
@@ -927,6 +931,14 @@ def render_settings(base: Settings) -> None:
             "hand. It runs in the background, needs about 1 GB of memory and a one-time ~600 MB download, and "
             "its names are guesses: uncertain ones are marked with \u201c?\u201d. Needs hand tracking.",
         )
+        st.markdown("**Picture**")
+        st.toggle(
+            "Improve picture",
+            key="picture_enabled",
+            help="Brightens a dark webcam picture and gives the colours a little more life, before anything is "
+            "detected. It does not change skin tone on purpose: it meters the whole middle of the picture, not "
+            "the face. Turn it off to see the camera's own picture.",
+        )
     with thresholds:
         with st.expander("Focus thresholds", icon=":material/tune:"):
             for spec in sliders_for("focus"):
@@ -940,6 +952,19 @@ def render_settings(base: Settings) -> None:
                     spec.label, min_value=spec.minimum, max_value=spec.maximum, step=spec.step,
                     key=spec.key, format=spec.fmt, help=spec.help,
                 )
+        with st.expander("Picture quality", icon=":material/photo_camera:"):
+            st.toggle(
+                "Reduce a colour cast",
+                key="picture_white_balance",
+                help="Gently corrects a strong yellow or blue tint (a warm lamp, a bright screen). Small tints "
+                "are left to the camera, so faces are not turned grey.",
+            )
+            for spec in sliders_for("picture"):
+                st.slider(
+                    spec.label, min_value=spec.minimum, max_value=spec.maximum, step=spec.step,
+                    key=spec.key, format=spec.fmt, help=spec.help,
+                )
+            st.caption("Applies only when *Improve picture* is on.")
         st.button(
             "Reset to defaults",
             key="reset_btn",

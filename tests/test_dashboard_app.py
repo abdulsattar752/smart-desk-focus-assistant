@@ -95,9 +95,11 @@ class TestIdle:
                 "Hand tracking",
                 "Object recognition",
                 "Open vocabulary (other objects)",
+                "Improve picture",
+                "Reduce a colour cast",
             ]
         )
-        assert len(at.slider) == 14
+        assert len(at.slider) == 16
         assert at.number_input(key="camera_index").disabled is False
 
     def test_the_voice_assistant_has_its_own_switch_separate_from_focus_alerts(self) -> None:

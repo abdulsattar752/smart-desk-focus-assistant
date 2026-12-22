@@ -25,6 +25,7 @@ from src.core.worker import STATUS_ERROR, STATUS_RUNNING, STATUS_STARTING
 from src.detection.hand_object import Association
 from src.detection.openvocab_client import STATE_DOWNLOADING, STATE_ERROR, STATE_LOADING, STATE_READY, STATE_STARTING
 from src.utils.config import Settings
+from src.utils.picture import PictureAdjustment
 
 # --------------------------------------------------------------------------- #
 # Page sections
@@ -538,6 +539,18 @@ def record_hand_text(record: ActivityRecord) -> str:
     return ASSOCIATION_WORDS.get(record.association, "Not near a hand")
 
 
+def picture_note(adjustment: PictureAdjustment | None) -> str:
+    """A short line under the preview when the picture is being auto-corrected ("" when it is not)."""
+    if adjustment is None:
+        return ""
+    parts = []
+    if adjustment.lift_percent >= 5:
+        parts.append(f"brightened by about {adjustment.lift_percent}%")
+    if max(abs(g - 1.0) for g in adjustment.gains_bgr) >= 0.03:
+        parts.append("colour cast reduced")
+    return "Picture auto-adjusted: " + ", ".join(parts) + "." if parts else ""
+
+
 def record_caption(record: ActivityRecord) -> str:
     """The text under a gallery picture: name and confidence, time, a status badge and the hand link.
 
@@ -639,6 +652,10 @@ class SliderSpec:
 # Each control maps onto exactly one field of one Settings section.
 CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "camera_index": ("camera", "index"),
+    "picture_enabled": ("picture", "enabled"),
+    "picture_white_balance": ("picture", "white_balance"),
+    "picture_brightness": ("picture", "brightness"),
+    "picture_color": ("picture", "color"),
     "voice_enabled": ("alerts", "enabled"),
     "phone_enabled": ("phone", "enabled"),
     "hands_enabled": ("hands", "enabled"),
@@ -722,6 +739,15 @@ SLIDERS: tuple[SliderSpec, ...] = (
         "Volume of the offline voice, relative to your system volume.", "%.2f",
     ),
     SliderSpec(
+        "picture_brightness", "Picture brightness", 0.30, 0.65, 0.01,
+        "How bright the middle of the picture should be. A dark webcam picture is lifted toward this; a picture "
+        "that is already brighter is left alone. Raise it for a brighter face, lower it if the picture looks washed out.", "%.2f",
+    ),
+    SliderSpec(
+        "picture_color", "Colour strength", 0.8, 1.5, 0.02,
+        "1.00 leaves the colours as the camera made them; more makes them more vivid.", "%.2f",
+    ),
+    SliderSpec(
         "activity_cooldown_s", "Same object saved again after (s)", 2.0, 120.0, 1.0,
         "A snapshot of the same object is not saved again within this time.", "%d",
     ),
@@ -734,6 +760,7 @@ SLIDER_GROUPS: dict[str, tuple[str, ...]] = {
         "look_away_s", "phone_confidence", "phone_confirm", "alert_cooldown_s",
     ),
     "recognition": ("object_confidence", "object_interval_s"),
+    "picture": ("picture_brightness", "picture_color"),
     "voice": ("assistant_cooldown_s", "speech_rate", "speech_volume"),
     "gallery": ("activity_cooldown_s",),
 }
