@@ -85,6 +85,8 @@ class VisionWorker:
         self._pending_settings: Settings | None = None
         self._recalibrate_requested = False
         self._voice_test_requested = False
+        self._voice_hold = False
+        self._applied_voice_hold = False  # what the pipeline was last told (worker thread only)
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_heartbeat = time.monotonic()
@@ -145,6 +147,11 @@ class VisionWorker:
         with self._lock:
             self._voice_test_requested = True
 
+    def set_voice_hold(self, hold: bool) -> None:
+        """Keep the camera pipeline's own spoken alerts quiet while ``hold`` is true (a voice conversation is running)."""
+        with self._lock:
+            self._voice_hold = bool(hold)
+
     # ------------------------------------------------------------------ #
     # Worker thread
     # ------------------------------------------------------------------ #
@@ -157,6 +164,7 @@ class VisionWorker:
         error: str | None = None
         try:
             pipeline = self._pipeline_factory(self._settings)
+            self._applied_voice_hold = False
             warnings = pipeline.start()
             self._publish(status=STATUS_RUNNING, warnings=tuple(warnings))
 
@@ -197,6 +205,10 @@ class VisionWorker:
             settings, self._pending_settings = self._pending_settings, None
             recalibrate, self._recalibrate_requested = self._recalibrate_requested, False
             voice_test, self._voice_test_requested = self._voice_test_requested, False
+            hold = self._voice_hold
+        if hold != self._applied_voice_hold:
+            pipeline.set_voice_hold(hold)
+            self._applied_voice_hold = hold
         if settings is not None:
             pipeline.apply_settings(settings)
         if recalibrate:

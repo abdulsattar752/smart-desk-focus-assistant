@@ -100,6 +100,7 @@ class MonitoringPipeline:
         self._activity = activity or ActivityRecorder(settings.activity)
         self._picture = picture or PictureEnhancer(settings.picture)
         self._voice_test_pending = False
+        self._voice_hold = False
         self._running = False
         self._fps = 0.0
         self._last_step_end: float | None = None
@@ -199,6 +200,14 @@ class MonitoringPipeline:
         """Say a short test sentence as soon as the speech thread is free (the dashboard's test button)."""
         self._voice_test_pending = True
 
+    def set_voice_hold(self, hold: bool) -> None:
+        """Keep every spoken alert and announcement back while ``hold`` is true (a conversation is going on).
+
+        Nothing is lost: an alert or announcement that was held back is simply decided again once the hold ends,
+        so the microphone never hears the app talk over the user and the app never talks over the answer.
+        """
+        self._voice_hold = hold
+
     def step(self) -> FrameResult:
         """Process one frame: read, analyse, track the session, speak if needed, annotate.
 
@@ -213,8 +222,9 @@ class MonitoringPipeline:
 
         snapshot = self._engine.process(frame, now)
         self._session.update(snapshot.state, now)
-        self._voice.notify(alert_for_state(snapshot.state, snapshot.state_duration_s, self._settings.alerts))
-        self._announce(snapshot, now)
+        if not self._voice_hold:
+            self._voice.notify(alert_for_state(snapshot.state, snapshot.state_duration_s, self._settings.alerts))
+            self._announce(snapshot, now)
         self._capture(frame, snapshot, now)  # before the overlay is drawn: the saved picture starts from the clean frame
 
         self._update_fps(now)

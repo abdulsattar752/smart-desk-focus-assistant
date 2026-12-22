@@ -551,6 +551,24 @@ class TestVoiceAssistantFlow:
         assert voice.said == ["You are holding a mobile phone."]
         assert last.last_announcement is not None and last.last_announcement.text == voice.said[0]
 
+    def test_a_voice_hold_keeps_the_app_quiet_and_nothing_is_lost(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        recognition.status = held_status("cell phone")
+        pipeline.set_voice_hold(True)
+        run_steps(pipeline, 3.0)
+        assert voice.said == [] and voice.notified == [], "neither announcements nor alerts while a conversation is going on"
+        pipeline.set_voice_hold(False)
+        run_steps(pipeline, 1.0)
+        assert voice.said == ["You are holding a mobile phone."], "the held-back announcement is made once the conversation is over"
+        assert voice.notified, "alerts are decided again after the hold"
+
+    def test_the_picture_is_still_analysed_and_recorded_during_a_hold(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        recognition.status = held_status("cell phone")
+        pipeline.set_voice_hold(True)
+        last = run_steps(pipeline, 2.0)
+        assert last.snapshot.recognition.primary is not None and last.stats.active and voice.said == []
+
     def test_an_empty_hand_says_nothing(self, tmp_path, monkeypatch, virtual_sleep) -> None:
         pipeline, voice, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
         last = run_steps(pipeline, 3.0)
@@ -655,6 +673,7 @@ class FakePipeline:
         self.applied: list[Settings] = []
         self.recalibrations = 0
         self.voice_tests = 0
+        self.holds: list[bool] = []
         self.thread_name: str | None = None
         FakePipeline.instances.append(self)
 
@@ -683,6 +702,9 @@ class FakePipeline:
 
     def request_voice_test(self) -> None:
         self.voice_tests += 1
+
+    def set_voice_hold(self, hold: bool) -> None:
+        self.holds.append(hold)
 
 
 def wait_for(predicate, timeout: float = 3.0) -> bool:
@@ -770,6 +792,32 @@ class TestVisionWorker:
             assert wait_for(lambda: pipeline.voice_tests == 1)
             time.sleep(0.05)
             assert pipeline.voice_tests == 1
+        finally:
+            worker.stop()
+
+    def test_a_voice_hold_reaches_the_pipeline_only_when_it_changes(self) -> None:
+        worker = make_worker()
+        worker.start()
+        try:
+            wait_for(lambda: worker.read().status == STATUS_RUNNING)
+            pipeline = FakePipeline.instances[0]
+            time.sleep(0.05)
+            assert pipeline.holds == [], "nothing is sent while nothing changes"
+            worker.set_voice_hold(True)
+            assert wait_for(lambda: pipeline.holds == [True])
+            time.sleep(0.05)
+            assert pipeline.holds == [True]
+            worker.set_voice_hold(False)
+            assert wait_for(lambda: pipeline.holds == [True, False])
+        finally:
+            worker.stop()
+
+    def test_a_hold_set_before_the_camera_started_applies_when_it_does(self) -> None:
+        worker = make_worker()
+        worker.set_voice_hold(True)
+        worker.start()
+        try:
+            assert wait_for(lambda: FakePipeline.instances and FakePipeline.instances[0].holds == [True])
         finally:
             worker.stop()
 

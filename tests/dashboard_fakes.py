@@ -123,6 +123,7 @@ class FakeWorker:
         self.stops = 0
         self.recalibrations = 0
         self.voice_tests = 0
+        self.holds: list[bool] = []
         self.reads = 0
 
     @property
@@ -147,6 +148,9 @@ class FakeWorker:
 
     def request_recalibration(self) -> None:
         self.recalibrations += 1
+
+    def set_voice_hold(self, hold: bool) -> None:
+        self.holds.append(hold)
 
     def request_voice_test(self) -> None:
         self.voice_tests += 1
