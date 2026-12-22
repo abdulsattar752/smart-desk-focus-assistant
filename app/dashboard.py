@@ -51,6 +51,10 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from app.stale_guard import stop_if_stale  # noqa: E402
+
+stop_if_stale()  # a server that started before the code changed would crash below with ImportError / AttributeError
+
 from app.components.screen_recorder import screen_recorder  # noqa: E402
 from app.view_models import (  # noqa: E402
     AUTHOR_NAME,
