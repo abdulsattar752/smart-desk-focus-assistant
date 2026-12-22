@@ -17,8 +17,9 @@ from typing import Protocol
 from src.chat.brain import SOURCE_NONE, ChatBrain, Turn
 from src.chat.context import ChatContext
 from src.chat.listener import MicError, MicListener
+from src.chat.llm import LlmStatus
 from src.chat.transcriber import TranscriberError, WhisperTranscriber
-from src.utils.config import ChatConfig
+from src.utils.config import AlertConfig, ChatConfig
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ class ChatService:
         self._state = ChatState()
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
+        self.user_name = ""  # who the answers address; the dashboard keeps it in step with the name box
         transcriber.set_state_listener(self._on_model_state)  # progress of the one-time download
 
     # ------------------------------------------------------------------ #
@@ -117,6 +119,16 @@ class ChatService:
         self._brain.update_config(config)
         self._listener.update_config(config)
         self._transcriber.update_config(config)
+
+    def update_voice(self, alerts: AlertConfig) -> None:
+        """Apply new speech speed and volume to the voice that reads the answers."""
+        update = getattr(self._speaker, "update_config", None)
+        if update is not None:
+            update(alerts)
+
+    def llm_status(self) -> LlmStatus:
+        """Whether open questions can be answered right now (the local AI model is reachable)."""
+        return self._brain.llm_status()
 
     def ask_by_voice(self) -> bool:
         """Listen for a question.  Returns ``False`` if a turn is already running."""
@@ -149,6 +161,9 @@ class ChatService:
         self.cancel()
         self.wait(5.0)
         self._transcriber.close()
+        stop = getattr(self._speaker, "stop", None)
+        if stop is not None:
+            stop()
 
     # ------------------------------------------------------------------ #
     # Turns (background thread)

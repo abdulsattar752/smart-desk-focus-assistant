@@ -34,6 +34,7 @@ import app.dashboard as dash
 from tests import dashboard_fakes as fakes
 
 dash.get_worker = lambda: fakes.WORKER
+dash.get_chat_service = lambda: fakes.CHAT
 dash.get_base_settings = lambda: fakes.BASE["settings"]
 dash.get_runtime_flags = lambda: fakes.FLAGS
 dash.main()
@@ -97,6 +98,7 @@ class TestIdle:
                 "Open vocabulary (other objects)",
                 "Improve picture",
                 "Spoken welcome",
+                "Speak the answers",
                 "Animated effects",
                 "Reduce a colour cast",
             ]

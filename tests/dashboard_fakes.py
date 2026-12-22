@@ -7,10 +7,14 @@ a test without a webcam.  The rendering code under test receives the same datacl
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from src.alerts.announcer import AnnouncementRecord
 from src.alerts.voice_alert import AlertRecord, AlertType
+from src.chat.llm import LlmStatus
+from src.chat.service import ChatState
 from src.core.focus_engine import FocusSnapshot, FocusState
 from src.core.pipeline import FrameResult
 from src.core.recognition import RecognitionStatus
@@ -156,7 +160,50 @@ class FakeWorker:
         self.voice_tests += 1
 
 
+class FakeChat:
+    """Stands in for ChatService: serves a scripted :class:`ChatState` and records what the page asks of it."""
+
+    def __init__(self) -> None:
+        self.chat_state = ChatState()
+        self.llm = LlmStatus("ready", "Ollama is running with llama3.2.")
+        self.voice_asks = 0
+        self.typed: list[str] = []
+        self.cancels = 0
+        self.clears = 0
+        self.configs: list[object] = []
+        self.voices: list[object] = []
+        self.user_name = ""
+
+    def state(self) -> ChatState:
+        return self.chat_state
+
+    def ask_by_voice(self) -> bool:
+        self.voice_asks += 1
+        return True
+
+    def ask_text(self, text: str) -> bool:
+        self.typed.append(text)
+        return bool(text.strip())
+
+    def cancel(self) -> None:
+        self.cancels += 1
+
+    def clear(self) -> None:
+        self.clears += 1
+        self.chat_state = replace(self.chat_state, turns=())
+
+    def update_config(self, config: object) -> None:
+        self.configs.append(config)
+
+    def update_voice(self, alerts: object) -> None:
+        self.voices.append(alerts)
+
+    def llm_status(self) -> LlmStatus:
+        return self.llm
+
+
 WORKER = FakeWorker()  # the dashboard script imports this module, so the test and the page share it
+CHAT = FakeChat()
 
 # The dashboard reads its base settings and its once-per-server flags through these two holders
 # (the test script swaps ``get_base_settings`` / ``get_runtime_flags`` for lambdas that return them).
@@ -172,5 +219,6 @@ def base_settings(**environ: str) -> Settings:
 def reset_dashboard_state(auto_start: bool = False) -> None:
     """Fresh worker, flags and base settings.  Most tests want the idle page, so auto-start is off."""
     WORKER.__init__()
+    CHAT.__init__()
     FLAGS["auto_started"] = False
     BASE["settings"] = base_settings(CAMERA_AUTO_START="true" if auto_start else "false")

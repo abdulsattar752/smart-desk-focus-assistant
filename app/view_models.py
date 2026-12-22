@@ -18,6 +18,8 @@ from datetime import datetime
 from typing import Any, Mapping
 
 from src.alerts.announcer import AnnouncementRecord
+from src.chat.brain import SOURCE_MODEL, SOURCE_NONE, SOURCE_RULES
+from src.chat.llm import LlmStatus
 from src.core.activity import ActivityRecord
 from src.core.focus_engine import FocusSnapshot, FocusState
 from src.core.session_manager import SessionEvent, SessionStats
@@ -46,11 +48,62 @@ SECTIONS: tuple[Section, ...] = (
     Section("hand-and-object-recognition", "Hand & Object Recognition", ":material/back_hand:", "Which object is in your hand, how sure the app is, and what it will say."),
     Section("focus-monitoring", "Focus Monitoring", ":material/center_focus_strong:", "Face, eyes and head direction, plus the focus score of this session."),
     Section("voice-assistant", "Voice Assistant", ":material/record_voice_over:", "The spoken voice: who it addresses, how fast it speaks, and a test button."),
+    Section(
+        "talk-to-the-assistant", "Talk to the Assistant", ":material/forum:",
+        "Press the button, ask a question out loud, and the assistant answers in words and in its voice.",
+    ),
     Section("screen-recording", "Screen Recording", ":material/screen_record:"),
     Section("detection-history", "Detection History", ":material/history:", "Every object the app saved a picture of, newest first."),
     Section("captured-images-gallery", "Captured Images Gallery", ":material/photo_library:"),
     Section("settings", "Settings", ":material/settings:", "Switches and thresholds. Changes apply straight away."),
 )
+
+
+# --------------------------------------------------------------------------- #
+# Talk to the assistant
+# --------------------------------------------------------------------------- #
+CHAT_EXAMPLES = (
+    "What do you see?",
+    "Am I focused?",
+    "How long have I been focused?",
+    "How many times was I distracted?",
+    "What time is it?",
+)
+
+_SOURCE_LABELS = {
+    SOURCE_RULES: "Worked out from the live numbers on this page.",
+    SOURCE_MODEL: "Written by the local AI model; it can be wrong, and it only sees the numbers, never the picture.",
+    SOURCE_NONE: "No answer was possible.",
+}
+
+
+def chat_source_label(source: str) -> str:
+    """One line saying where an answer came from, so a guess is never mistaken for a measurement."""
+    return _SOURCE_LABELS.get(source, "")
+
+
+def chat_model_line(status: LlmStatus) -> str:
+    """What the local AI model can do right now, for the line under the buttons."""
+    if status.ready:
+        return f":material/check_circle: Open questions: {status.detail}"
+    if status.kind == "off":
+        return ":material/info: Open questions: the local AI model is switched off, so only the built-in answers work."
+    return f":material/info: Open questions need the free Ollama app on this computer. {status.detail}"
+
+
+def chat_privacy_note(whisper_auto_download: bool) -> str:
+    """The plain-words privacy note under the conversation."""
+    first_time = (
+        "The first voice question downloads the speech model once (about 280 MB); after that everything works offline. "
+        if whisper_auto_download
+        else "The speech model is not downloaded automatically (`CHAT_WHISPER_AUTO_DOWNLOAD=false`), so it must already be on this computer. "
+    )
+    return (
+        "The microphone is open only while you press *Ask by voice*, for at most about 12 seconds. The sound is turned "
+        "into text on this computer and thrown away: it is not saved, recorded or sent anywhere. The conversation stays "
+        "in memory until you press *Clear conversation* or restart the app. English only. " + first_time
+        + "Spoken answers are written to the local log like every other spoken sentence."
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -656,6 +709,7 @@ class SliderSpec:
 # Each control maps onto exactly one field of one Settings section.
 CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "camera_index": ("camera", "index"),
+    "chat_speak_replies": ("chat", "speak_replies"),
     "picture_enabled": ("picture", "enabled"),
     "picture_white_balance": ("picture", "white_balance"),
     "picture_brightness": ("picture", "brightness"),

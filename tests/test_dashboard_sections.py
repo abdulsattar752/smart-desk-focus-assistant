@@ -1,4 +1,4 @@
-"""The dashboard's eight sections: welcome, voice controls, recording, history, gallery and settings.
+"""The dashboard's nine sections: welcome, voice controls, talking, recording, history, gallery and settings.
 
 Rendered with Streamlit's in-process ``AppTest`` against a fake worker (no webcam, no browser).
 The screen recorder is a browser component, so only its presence and the Python side around it
@@ -33,6 +33,7 @@ import app.dashboard as dash
 from tests import dashboard_fakes as fakes
 
 dash.get_worker = lambda: fakes.WORKER
+dash.get_chat_service = lambda: fakes.CHAT
 dash.get_base_settings = lambda: fakes.BASE["settings"]
 dash.get_runtime_flags = lambda: fakes.FLAGS
 dash.main()
@@ -78,10 +79,10 @@ def add_picture(label: str = "cell phone", confidence: float = 0.87, association
 
 
 class TestStructure:
-    def test_the_page_has_the_eight_sections_in_order(self) -> None:
+    def test_the_page_has_the_nine_sections_in_order(self) -> None:
         at = run_app()
         assert not at.exception
-        assert len(at.header) == 8
+        assert len(at.header) == 9
         for header, section in zip(at.header, SECTIONS):
             assert header.value.endswith(section.title), (header.value, section.title)
         assert [s.title for s in SECTIONS] == [
@@ -89,6 +90,7 @@ class TestStructure:
             "Hand & Object Recognition",
             "Focus Monitoring",
             "Voice Assistant",
+            "Talk to the Assistant",
             "Screen Recording",
             "Detection History",
             "Captured Images Gallery",
@@ -97,7 +99,7 @@ class TestStructure:
 
     def test_every_section_has_a_unique_anchor_the_sidebar_links_to(self) -> None:
         anchors = [s.anchor for s in SECTIONS]
-        assert len(set(anchors)) == 8
+        assert len(set(anchors)) == 9
         sidebar = "\n".join(m.value for m in run_app().sidebar.markdown)
         for section in SECTIONS:
             assert f"[{section.title}](#{section.anchor})" in sidebar

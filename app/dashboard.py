@@ -19,8 +19,9 @@ so the webcam loop can NOT live in the script.  Instead:
 * The screen recorder is a browser component (``app/components/``): it records in the
   browser tab and never sends video to this server.
 
-The page has eight sections: Live AI Vision, Hand & Object Recognition, Focus Monitoring,
-Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings.
+The page has nine sections: Live AI Vision, Hand & Object Recognition, Focus Monitoring,
+Voice Assistant, Talk to the Assistant, Screen Recording, Detection History, Captured Images Gallery
+and Settings.
 
 The worker is created once per server process with ``st.cache_resource`` so
 every rerun talks to the same camera owner.  If the browser tab is closed the
@@ -60,6 +61,7 @@ from app.components.screen_recorder import screen_recorder  # noqa: E402
 from app.view_models import (  # noqa: E402
     AUTHOR_NAME,
     AUTHOR_ROLE,
+    CHAT_EXAMPLES,
     SECTIONS,
     STATE_STYLES,
     ai_status_items,
@@ -67,6 +69,9 @@ from app.view_models import (  # noqa: E402
     author_credit,
     build_recognition_tiles,
     build_status_tiles,
+    chat_model_line,
+    chat_privacy_note,
+    chat_source_label,
     controls_from_settings,
     date_line,
     detection_activity_line,
@@ -88,7 +93,13 @@ from app.view_models import (  # noqa: E402
     time_greeting,
 )
 from src.alerts.announcer import voice_test_sentence  # noqa: E402
-from src.alerts.voice_alert import speak_test  # noqa: E402
+from src.alerts.voice_alert import VoiceAlertManager, speak_test  # noqa: E402
+from src.chat.brain import ChatBrain  # noqa: E402
+from src.chat.context import context_from_state  # noqa: E402
+from src.chat.listener import MicListener  # noqa: E402
+from src.chat.llm import OllamaClient  # noqa: E402
+from src.chat.service import LISTENING, THINKING, ChatService, ChatState  # noqa: E402
+from src.chat.transcriber import WhisperTranscriber  # noqa: E402
 from src.core.activity import ActivityStore, shared_store  # noqa: E402
 from src.core.session_manager import SessionStats  # noqa: E402
 from src.core.worker import (  # noqa: E402
@@ -145,6 +156,33 @@ def get_worker() -> VisionWorker:
     worker = VisionWorker(get_base_settings(), heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S)
     atexit.register(worker.stop)  # release the camera if the server is shut down
     return worker
+
+
+def build_chat_service(base: Settings, worker: VisionWorker) -> ChatService:
+    """Wire the listener, the speech model, the answers and the voice together.
+
+    Building it opens nothing: the microphone is touched only when a question is asked, and the speech model is
+    loaded on the first voice question.
+    """
+    service = ChatService(
+        base.chat,
+        context=lambda: context_from_state(worker.read(), service.user_name, datetime.now()),
+        brain=ChatBrain(base.chat, OllamaClient(base.chat)),
+        listener=MicListener(base.chat),
+        transcriber=WhisperTranscriber(base.chat),
+        speaker=VoiceAlertManager(base.alerts),  # its own voice, so a long answer never delays a focus reminder queue
+        hold_voice=worker.set_voice_hold,  # the camera's own spoken alerts stay quiet during a turn
+    )
+    service.user_name = base.assistant.user_name
+    return service
+
+
+@st.cache_resource(show_spinner=False)
+def get_chat_service() -> ChatService:
+    """The one conversation: a single microphone, a single speech model and a single chat history per server process."""
+    service = build_chat_service(get_base_settings(), get_worker())
+    atexit.register(service.close)
+    return service
 
 
 @st.cache_resource(show_spinner=False)
@@ -291,9 +329,9 @@ def rerun_if_status_changed(status: str) -> None:
 
 
 def section_header(index: int) -> None:
-    """The numbered header of one of the eight sections (it carries the anchor the sidebar links to)."""
+    """The numbered header of one of the nine sections (it carries the anchor the sidebar links to)."""
     section = SECTIONS[index]
-    with st.container(key=f"hx_section_{index}"):  # the key is how the stylesheet finds the eight section headings
+    with st.container(key=f"hx_section_{index}"):  # the key is how the stylesheet finds the section headings
         st.header(f"{section.icon} {section.title}", anchor=section.anchor)
         if section.blurb:
             st.caption(section.blurb)
@@ -624,7 +662,7 @@ def render_voice_controls(worker: VisionWorker, settings: Settings) -> None:
             "Spoken welcome",
             key="assistant_welcome_enabled",
             help="Says \u201cGood afternoon, <your name>. Welcome. Are you ready to focus?\u201d each time monitoring "
-            "starts, then names what you hold. It only speaks; it cannot hear answers. Takes effect at the next start.",
+            "starts, then names what you hold. It only speaks; to talk to the assistant use the next section. Takes effect at the next start.",
         )
         st.toggle("Voice alerts", key="voice_enabled", help="Speak short focus reminders (offline text-to-speech).")
         st.text_input(
@@ -666,7 +704,131 @@ def voice_status_view(settings: Settings) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Section 5: Screen Recording
+# Section 5: Talk to the Assistant
+# --------------------------------------------------------------------------- #
+CHAT_POLL_S = 0.5  # how often the conversation is redrawn while a question is being answered
+
+
+def submit_chat_text(service: ChatService) -> None:
+    """Callback of the typed-question form."""
+    service.ask_text(st.session_state.get("chat_text", ""))
+
+
+def sync_chat_service(service: ChatService, settings: Settings) -> None:
+    """Hand changed chat or voice settings to the service (only when something differs from what it was given)."""
+    if st.session_state.get("applied_chat") != settings.chat:
+        service.update_config(settings.chat)
+        st.session_state["applied_chat"] = settings.chat
+    if st.session_state.get("applied_chat_voice") != settings.alerts:
+        service.update_voice(settings.alerts)
+        st.session_state["applied_chat_voice"] = settings.alerts
+    service.user_name = settings.assistant.user_name
+
+
+def render_chat_controls(service: ChatService, settings: Settings) -> ChatState:
+    """The buttons, the typed-question box and the notes.  Returns the state they were drawn for."""
+    state = service.state()
+    left, right = st.columns([1, 2], gap="large")
+    with left:
+        st.button(
+            "Ask by voice",
+            key="chat_voice_btn",
+            type="primary",
+            icon=":material/mic:",
+            width="stretch",
+            disabled=state.busy,
+            on_click=service.ask_by_voice,
+            help="Press it, then speak your question in English. It listens until you stop talking (at most about "
+            "12 seconds). The first time it also has to load the speech model, which takes a while.",
+        )
+        st.button(
+            "Cancel",
+            key="chat_cancel_btn",
+            icon=":material/stop:",
+            width="stretch",
+            disabled=not state.busy,
+            on_click=service.cancel,
+            help="Stop listening. A sentence that is already being spoken is finished.",
+        )
+        st.toggle(
+            "Speak the answers",
+            key="chat_speak_replies",
+            help="Read each answer aloud as well as showing it. Turn it off to get text only.",
+        )
+        st.button(
+            "Clear conversation",
+            key="chat_clear_btn",
+            icon=":material/delete_sweep:",
+            width="stretch",
+            disabled=state.busy or not state.turns,
+            on_click=service.clear,
+        )
+    with right:
+        with st.form("chat_form", clear_on_submit=True, border=False):
+            st.text_input(
+                "Or type a question",
+                key="chat_text",
+                max_chars=300,
+                placeholder="For example: what do you see?",
+                disabled=state.busy,
+            )
+            st.form_submit_button(
+                "Ask", key="chat_ask_btn", icon=":material/send:", disabled=state.busy, on_click=submit_chat_text, args=(service,)
+            )
+        st.caption(
+            "Built-in answers, worked out from the live numbers: " + " \u00b7 ".join(f"\u201c{q}\u201d" for q in CHAT_EXAMPLES) + "."
+        )
+        st.caption(chat_model_line(service.llm_status()))
+    return state
+
+
+def chat_view(service: ChatService) -> None:
+    """Fragment body: what is happening now and the conversation so far (redrawn while a question is running)."""
+    state = service.state()
+    was_busy = st.session_state.get("chat_was_busy", False)
+    st.session_state["chat_was_busy"] = state.busy
+    if was_busy and not state.busy:
+        st.rerun()  # the answer is ready: redraw the whole page so the buttons come back and the polling stops
+
+    if state.phase == LISTENING:
+        st.info(state.detail, icon=":material/mic:")
+    elif state.busy:
+        st.info(state.detail, icon=":material/hourglass_top:")
+    if state.notice and not state.busy:
+        st.warning(state.notice, icon=":material/hearing_disabled:")
+    if state.error and not state.busy:
+        st.error(state.error, icon=":material/error:")
+
+    pending = state.phase == THINKING and bool(state.heard)
+    if not state.turns and not pending:
+        return
+    with st.container(border=True, height=360):
+        for turn in state.turns:
+            with st.chat_message("user", avatar=":material/person:"):
+                st.write(turn.question)
+            with st.chat_message("assistant", avatar=":material/smart_toy:"):
+                st.write(turn.answer)
+                st.caption(chat_source_label(turn.source))
+        if pending:
+            with st.chat_message("user", avatar=":material/person:"):
+                st.write(state.heard)
+            with st.chat_message("assistant", avatar=":material/smart_toy:"):
+                st.caption("Thinking...")
+
+
+def render_chat(service: ChatService, settings: Settings) -> None:
+    if not settings.chat.enabled:
+        st.info("Talking to the assistant is switched off (`CHAT_ENABLED=false` in `.env`).", icon=":material/mic_off:")
+        return
+    sync_chat_service(service, settings)
+    state = render_chat_controls(service, settings)
+    st.session_state["chat_was_busy"] = state.busy
+    st.fragment(chat_view, run_every=CHAT_POLL_S if state.busy else None)(service)
+    st.caption(chat_privacy_note(settings.chat.whisper_auto_download))
+
+
+# --------------------------------------------------------------------------- #
+# Section 6: Screen Recording
 # --------------------------------------------------------------------------- #
 def render_recording(worker: VisionWorker) -> None:
     st.caption(
@@ -918,7 +1080,7 @@ def gallery_view(settings: Settings) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Section 8: Settings
+# Section 9: Settings
 # --------------------------------------------------------------------------- #
 def render_settings(base: Settings) -> None:
     detect, thresholds = st.columns([1, 2], gap="large")
@@ -1078,17 +1240,20 @@ def main() -> None:
     render_voice_controls(worker, settings)
     st.fragment(voice_status_view, run_every=refresh_interval(status, SESSION_REFRESH_S))(settings)
 
-    section_header(4)  # Screen Recording (outside any auto-refreshing fragment: a rerun must never reset it)
+    section_header(4)  # Talk to the Assistant
+    render_chat(get_chat_service(), settings)
+
+    section_header(5)  # Screen Recording (outside any auto-refreshing fragment: a rerun must never reset it)
     render_recording(worker)
 
-    section_header(5)  # Detection History
+    section_header(6)  # Detection History
     st.fragment(history_view, run_every=refresh_interval(status, GALLERY_REFRESH_S))(settings)
 
-    section_header(6)  # Captured Images Gallery
+    section_header(7)  # Captured Images Gallery
     render_gallery_controls(settings)
     st.fragment(gallery_view, run_every=refresh_interval(status, GALLERY_REFRESH_S))(settings)
 
-    section_header(7)  # Settings
+    section_header(8)  # Settings
     render_settings(base)
     render_footer()
 
