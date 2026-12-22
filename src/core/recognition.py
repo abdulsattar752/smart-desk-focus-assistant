@@ -13,6 +13,15 @@ Data flow for one frame (``RecognitionEngine.process``)::
                   v
               RecognitionStatus  (hands, confirmed objects, the "primary" object)
 
+A second, slower tier names things YOLO does not know (see ``detection/openvocab*.py``)::
+
+    hands present --> crop around the hand --> model process (low priority, seconds per picture)
+                          |  newest result: select_hits (margin, hand/face dropped) --> association with the
+                          |  hands *at request time* --> second ObjectTracker (needs several results in a row)
+                          v
+                      merged with the YOLO objects: a sure YOLO name wins, an unsure one can be replaced by a
+                      clearly better open-vocabulary name, "unknown" YOLO boxes get a name when it is clear
+
 Nothing here speaks or draws; the announcer (``alerts/announcer.py``) and the dashboard only *read*
 the immutable :class:`RecognitionStatus`.
 
@@ -37,11 +46,31 @@ import numpy as np
 from src.detection.hand_object import Association, AssociationResult, best_association, rank
 from src.detection.hand_tracking import HandLandmarks, HandModelError, HandTracker
 from src.detection.object_catalog import UNKNOWN_LABEL, display_name, parse_class_list, spoken_name
+from src.detection.openvocab import hand_region, hit_to_frame_box, select_hits
+from src.detection.openvocab_client import STATE_READY, OpenVocabClient, OpenVocabInfo
 from src.detection.phone_detection import PHONE_CLASS_NAME
 from src.detection.yolo_backend import DetectionBatch, ObjectBox, YoloDetector
 from src.utils.config import Settings
 
 logger = logging.getLogger(__name__)
+
+
+HANDS_GONE_SECONDS = 2.0  # open-vocabulary results are forgotten this long after the last hand disappeared
+
+
+def _overlaps(a: tuple[int, int, int, int], b: tuple[int, int, int, int], threshold: float = 0.3) -> bool:
+    """True if two boxes describe (mostly) the same thing: IoU above ``threshold`` or one's centre inside the other."""
+    ix1, iy1, ix2, iy2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    area_a, area_b = max(1, (a[2] - a[0]) * (a[3] - a[1])), max(1, (b[2] - b[0]) * (b[3] - b[1]))
+    if inter / (area_a + area_b - inter) >= threshold:
+        return True
+
+    def centre_inside(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> bool:
+        cx, cy = (inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2
+        return outer[0] <= cx <= outer[2] and outer[1] <= cy <= outer[3]
+
+    return centre_inside(a, b) or centre_inside(b, a)
 
 
 # --------------------------------------------------------------------------- #
@@ -121,6 +150,7 @@ class RecognitionStatus:
         primary: The object to report: held beats near beats alone, then higher confidence.
         error: Why object recognition is unavailable, if it failed.
         inference_ran: True if a *new* YOLO result arrived with this frame.
+        openvocab: State of the open-vocabulary model process (off / loading / ready / error).
     """
 
     objects_enabled: bool = False
@@ -130,6 +160,7 @@ class RecognitionStatus:
     primary: RecognizedObject | None = None
     error: str | None = None
     inference_ran: bool = False
+    openvocab: OpenVocabInfo = field(default_factory=OpenVocabInfo)
 
 
 # --------------------------------------------------------------------------- #
@@ -143,6 +174,7 @@ class Observation:
     confidence: float
     box: tuple[int, int, int, int]
     association: AssociationResult
+    ambiguous: bool = False  # a near-identical rival name exists (open-vocabulary only)
 
 
 @dataclass
@@ -166,9 +198,10 @@ class ObjectTracker:
     The class knows nothing about cameras or YOLO; it is fed lists of :class:`Observation`.
     """
 
-    def __init__(self, confirm: int, clear: int) -> None:
+    def __init__(self, confirm: int, clear: int, source: str = "yolo") -> None:
         self._confirm = max(1, confirm)
         self._clear = max(1, clear)
+        self._source = source
         self._tracks: dict[str, _Track] = {}
 
     def update_config(self, confirm: int, clear: int) -> None:
@@ -232,6 +265,8 @@ class ObjectTracker:
                 association=weakest.level,
                 evidence=weakest.evidence,
                 confirmed=track.confirmed,
+                source=self._source,
+                uncertain=track.last.ambiguous,
             )
             (confirmed if track.confirmed else pending).append(item)
         order = lambda o: (-rank(o.association), o.is_unknown, -o.confidence)  # noqa: E731
@@ -251,11 +286,25 @@ class RecognitionEngine:
     Args:
         settings: Application settings.
         hand_tracker: Optional pre-built hand tracker.
+        openvocab: Optional pre-built open-vocabulary client (tests); otherwise one is created from
+            ``settings.openvocab`` when :meth:`load` runs.
     """
 
-    def __init__(self, settings: Settings, *, hand_tracker: HandTracker | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        hand_tracker: HandTracker | None = None,
+        openvocab: OpenVocabClient | None = None,
+    ) -> None:
         self._settings = settings
         self._hands: HandTracker | None = hand_tracker
+        self._ov: OpenVocabClient | None = openvocab
+        ov_cfg = settings.openvocab
+        self._ov_tracker = ObjectTracker(ov_cfg.confirm_results, ov_cfg.clear_results, source="openvocab")
+        self._ov_last_submit = float("-inf")
+        self._ov_last_result = float("-inf")
+        self._ov_hands_seen = float("-inf")
         self._hands_failed = False
         self._hands_error: str | None = None
         self._yolo: YoloDetector | None = None
@@ -311,17 +360,31 @@ class RecognitionEngine:
             except HandModelError as exc:
                 self._disable_hands(exc)
                 warnings.append(f"Hand tracking is disabled: {exc}")
+        self._ensure_openvocab()
         return warnings
 
+    def _ensure_openvocab(self) -> None:
+        """Start the model process (in the background) if open-vocabulary recognition is switched on."""
+        if not self._settings.openvocab.enabled:
+            return
+        if self._ov is None:
+            self._ov = OpenVocabClient(self._settings.openvocab)
+        self._ov.start()  # returns at once; the process loads (and the first time downloads) on its own
+
     def close(self) -> None:
-        """Release the hand model.  Safe to call more than once."""
+        """Release the hand model and stop the model process.  Safe to call more than once."""
         tracker, self._hands = self._hands, None
         if tracker is not None:
             tracker.close()
+        ov, self._ov = self._ov, None
+        if ov is not None:
+            ov.close()
 
     def reset(self) -> None:
         """Forget everything seen so far (new session)."""
         self._tracker.reset()
+        self._ov_tracker.reset()
+        self._ov_last_submit = self._ov_last_result = self._ov_hands_seen = float("-inf")
         self._last_seq = 0
         self._frame_counter = 0
         self._last_hands = ()
@@ -340,6 +403,15 @@ class RecognitionEngine:
             self._last_hands = ()
         if not settings.objects.enabled:
             self._tracker.reset()
+            self._ov_tracker.reset()
+        ov = settings.openvocab
+        self._ov_tracker.update_config(ov.confirm_results, ov.clear_results)
+        if self._ov is not None:
+            self._ov.apply_config(ov)
+            if not ov.enabled:
+                self._ov_tracker.reset()
+        elif ov.enabled:
+            self._ensure_openvocab()
 
     # ------------------------------------------------------------------ #
     # Per-frame processing
@@ -371,8 +443,14 @@ class RecognitionEngine:
             confirmed, pending = self._tracker.snapshot()
 
         sure = settings.objects.sure_confidence
-        confirmed = [dataclasses.replace(o, uncertain=o.confidence < sure) for o in confirmed]
-        pending = [dataclasses.replace(o, uncertain=o.confidence < sure) for o in pending]
+        confirmed = [dataclasses.replace(o, uncertain=o.uncertain or o.confidence < sure) for o in confirmed]
+        pending = [dataclasses.replace(o, uncertain=o.uncertain or o.confidence < sure) for o in pending]
+
+        ov_info = OpenVocabInfo()
+        if settings.openvocab.enabled and self._ov is not None:
+            ov_confirmed, ov_pending, ov_info = self._run_openvocab(frame_bgr, hands_status.hands, now, confirmed)
+            confirmed = self._merge(confirmed, ov_confirmed)
+            pending = pending + ov_pending
         status = RecognitionStatus(
             objects_enabled=True,
             hands=hands_status,
@@ -380,6 +458,7 @@ class RecognitionEngine:
             candidates=tuple(pending),
             primary=confirmed[0] if confirmed else None,
             inference_ran=fresh,
+            openvocab=ov_info,
         )
         self._last_status = status
         return status
@@ -432,6 +511,117 @@ class RecognitionEngine:
                 Observation(label, box.confidence, (box.x1, box.y1, box.x2, box.y2), association)
             )
         return observations
+
+    # ------------------------------------------------------------------ #
+    # Open-vocabulary tier
+    # ------------------------------------------------------------------ #
+    def _run_openvocab(
+        self,
+        frame_bgr: np.ndarray,
+        hands: Sequence[HandLandmarks],
+        now: float,
+        yolo_confirmed: Sequence[RecognizedObject],
+    ) -> tuple[list[RecognizedObject], list[RecognizedObject], OpenVocabInfo]:
+        """Collect the newest model result, ask for the next one, and return the tracked objects.
+
+        Never waits: the model process answers seconds later and the result is picked up by a later frame.
+        """
+        assert self._ov is not None
+        cfg = self._settings.openvocab
+        info = self._ov.info
+        if hands:
+            self._ov_hands_seen = now
+
+        result = self._ov.poll()
+        if result is not None:
+            self._ov_last_result = now
+            observations = self._observe_openvocab(result)
+            confirmed, pending = self._ov_tracker.update(observations)
+        else:
+            confirmed, pending = self._ov_tracker.snapshot()
+
+        # No hand for a moment, or no fresh result for a long time: what was seen is no longer evidence.
+        if now - self._ov_hands_seen > HANDS_GONE_SECONDS or now - self._ov_last_result > cfg.max_age_seconds:
+            if confirmed or pending:
+                self._ov_tracker.reset()
+            confirmed, pending = [], []
+
+        if hands and info.state == STATE_READY and not info.busy and now - self._ov_last_submit >= cfg.interval_seconds:
+            sure_yolo = any(
+                o.association is Association.HELD and not o.is_unknown and not o.uncertain for o in yolo_confirmed
+            )
+            if not (cfg.skip_when_sure and sure_yolo):
+                height, width = frame_bgr.shape[:2]
+                region = hand_region(hands, width, height, cfg.crop_padding)
+                if region is not None:
+                    left, top, right, bottom = region
+                    if self._ov.submit(frame_bgr[top:bottom, left:right], (region, tuple(hands))):
+                        self._ov_last_submit = now
+
+        sure = cfg.sure_confidence
+        confirmed = [dataclasses.replace(o, uncertain=o.uncertain or o.confidence < sure) for o in confirmed]
+        pending = [dataclasses.replace(o, uncertain=o.uncertain or o.confidence < sure) for o in pending]
+        return confirmed, pending, self._ov.info
+
+    def _observe_openvocab(self, result) -> list[Observation]:  # noqa: ANN001 - OpenVocabResult
+        """Turn one model result into observations: a name, "Unknown Object", or nothing.
+
+        Only objects **in or near the hand** are kept (the picture is a crop around the hand, so everything
+        else is background), and the association uses the hands as they were when the picture was taken.
+        """
+        assert self._ov is not None
+        objects_cfg, cfg = self._settings.objects, self._settings.openvocab
+        region, hands = result.meta
+        hits = select_hits(
+            result.logits,
+            result.boxes,
+            self._ov.labels,
+            self._ov.negatives,
+            candidate=cfg.candidate_confidence,
+            margin=cfg.margin,
+        )
+        observations: list[Observation] = []
+        for hit in hits:
+            x1, y1, x2, y2 = hit_to_frame_box(hit, region)
+            association = best_association(
+                hands,
+                ObjectBox(x1, y1, x2, y2, hit.score, -1, hit.label),
+                held_min_fingertips=objects_cfg.held_min_fingertips,
+                near_margin=objects_cfg.hand_margin,
+            )
+            if association.level is Association.NONE:
+                continue  # background: the crop is centred on the hand, anything not touching it is not "in your hand"
+            if hit.is_named(cfg.name_confidence, cfg.margin):
+                label, ambiguous = hit.label, hit.ambiguous
+            elif association.level is Association.HELD:
+                label, ambiguous = UNKNOWN_LABEL, False  # something is in the hand but the name is not clear enough
+            else:
+                continue
+            observations.append(Observation(label, hit.score, (x1, y1, x2, y2), association, ambiguous))
+        return observations
+
+    @staticmethod
+    def _merge(yolo: list[RecognizedObject], openvocab: list[RecognizedObject]) -> list[RecognizedObject]:
+        """Combine the two tiers' confirmed objects (best first).
+
+        * A confident YOLO name always wins over an overlapping open-vocabulary one.
+        * An unsure YOLO name (or an "Unknown Object") is replaced by an overlapping open-vocabulary name
+          that is more confident; an open-vocabulary "Unknown Object" never replaces a YOLO name.
+        * Open-vocabulary objects elsewhere are added.
+        """
+        merged = list(yolo)
+        for extra in openvocab:
+            rivals = [o for o in merged if _overlaps(o.box, extra.box)]
+            if not rivals:
+                merged.append(extra)
+                continue
+            if extra.is_unknown:
+                continue
+            replaceable = [o for o in rivals if o.is_unknown or (o.uncertain and extra.confidence > o.confidence)]
+            if len(replaceable) == len(rivals):
+                merged = [o for o in merged if o not in rivals] + [extra]
+        order = lambda o: (-rank(o.association), o.is_unknown, o.uncertain, -o.confidence)  # noqa: E731
+        return sorted(merged, key=order)
 
     def _disable_hands(self, error: Exception) -> None:
         self._hands_failed = True
