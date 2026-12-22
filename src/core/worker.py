@@ -84,6 +84,7 @@ class VisionWorker:
         self._state = WorkerState()
         self._pending_settings: Settings | None = None
         self._recalibrate_requested = False
+        self._voice_test_requested = False
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_heartbeat = time.monotonic()
@@ -106,6 +107,7 @@ class VisionWorker:
             self._state = WorkerState(status=STATUS_STARTING)
             self._pending_settings = None
             self._recalibrate_requested = False
+            self._voice_test_requested = False
             self._stop_event.clear()
             self._last_heartbeat = time.monotonic()
             self._thread = threading.Thread(target=self._run, name="vision-worker", daemon=True)
@@ -137,6 +139,11 @@ class VisionWorker:
         """Ask the worker to re-learn the "looking at the screen" pose."""
         with self._lock:
             self._recalibrate_requested = True
+
+    def request_voice_test(self) -> None:
+        """Ask the running session to say a short test sentence (picked up before the next frame)."""
+        with self._lock:
+            self._voice_test_requested = True
 
     # ------------------------------------------------------------------ #
     # Worker thread
@@ -189,7 +196,10 @@ class VisionWorker:
         with self._lock:
             settings, self._pending_settings = self._pending_settings, None
             recalibrate, self._recalibrate_requested = self._recalibrate_requested, False
+            voice_test, self._voice_test_requested = self._voice_test_requested, False
         if settings is not None:
             pipeline.apply_settings(settings)
         if recalibrate:
             pipeline.recalibrate()
+        if voice_test:
+            pipeline.request_voice_test()

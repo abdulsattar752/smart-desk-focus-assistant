@@ -195,6 +195,7 @@ class ObjectsConfig:
     classes: str = DEFAULT_OBJECT_CLASSES  # comma-separated COCO class names, or "all"
     known_confidence: float = 0.45  # at or above this the object's name is shown
     candidate_confidence: float = 0.25  # between this and known_confidence: "Unknown Object" (only near a hand)
+    sure_confidence: float = 0.60  # named objects below this are "uncertain": "this appears to be ..."
     inference_interval_seconds: float = 0.3  # run YOLO at most this often (shared with phone detection)
     confirm_detections: int = 2  # consecutive YOLO runs that must agree before an object is reported
     clear_detections: int = 3  # consecutive runs without it before it is forgotten
@@ -210,9 +211,60 @@ class ObjectsConfig:
         _require(self.inference_interval_seconds >= 0.0, "OBJECTS_INFERENCE_INTERVAL_SECONDS must be >= 0")
         _require(self.confirm_detections >= 1, "OBJECTS_CONFIRM_DETECTIONS must be >= 1")
         _require(self.clear_detections >= 1, "OBJECTS_CLEAR_DETECTIONS must be >= 1")
+        _require(
+            self.known_confidence <= self.sure_confidence <= 0.99,
+            "OBJECTS_SURE_CONFIDENCE must be within OBJECTS_KNOWN_CONFIDENCE..0.99",
+        )
         _require(0.0 <= self.hand_margin <= 2.0, "OBJECTS_HAND_MARGIN must be within 0..2")
         _require(1 <= self.held_min_fingertips <= 5, "OBJECTS_HELD_MIN_FINGERTIPS must be within 1..5")
         _require(bool(self.classes.strip()), "OBJECTS_CLASSES must not be empty (use 'all' for every class)")
+
+
+@dataclass(frozen=True)
+class OpenVocabConfig:
+    """Open-vocabulary recognition: a second, slower model that can name objects YOLOv8 was not trained on.
+
+    YOLOv8 knows 80 classes and answers in milliseconds.  This tier asks a text-prompted detector
+    (OWL-ViT by default) "which of these ~115 everyday things is in the picture?" about the area
+    around your hand.  It runs in a separate low-priority process roughly every few seconds, so the
+    camera loop is never blocked.  Scores are *not* calibrated probabilities: a name is only used when
+    it is clearly ahead of the runner-up and is seen in several consecutive results.
+    """
+
+    enabled: bool = True
+    model: str = "google/owlvit-base-patch32"  # Hugging Face repository id, or a local folder
+    auto_download: bool = True  # fetch the model (about 600 MB, once) when it is not on this computer yet
+    interval_seconds: float = 1.0  # minimum pause between two requests (an inference itself takes seconds)
+    name_confidence: float = 0.45  # a name needs at least this score ...
+    margin: float = 0.08  # ... and must beat the runner-up label by this much, otherwise it stays "unknown"
+    candidate_confidence: float = 0.20  # a weaker hit in or near the hand is an "Unknown Object"
+    sure_confidence: float = 0.60  # names below this are announced as a guess ("this appears to be ...")
+    confirm_results: int = 2  # consecutive results that must agree before a name is used
+    clear_results: int = 2  # consecutive results without it before it is forgotten
+    max_age_seconds: float = 12.0  # an object is dropped this long after it was last seen
+    crop_padding: float = 0.6  # the picture sent to the model: the hand plus this fraction of its size on every side
+    skip_when_sure: bool = True  # do not spend CPU when YOLO already names a held object with high confidence
+    threads: int = 2  # CPU threads for the model process (the camera loop keeps the rest)
+    extra_labels: str = ""  # comma-separated names to add to the built-in vocabulary
+
+    def __post_init__(self) -> None:
+        _require(bool(self.model.strip()), "OPENVOCAB_MODEL must not be empty")
+        _require(self.interval_seconds >= 0.0, "OPENVOCAB_INTERVAL_SECONDS must be >= 0")
+        _require(0.05 <= self.name_confidence <= 0.99, "OPENVOCAB_NAME_CONFIDENCE must be within 0.05..0.99")
+        _require(0.0 <= self.margin <= 0.9, "OPENVOCAB_MARGIN must be within 0..0.9")
+        _require(
+            0.05 <= self.candidate_confidence <= self.name_confidence,
+            "OPENVOCAB_CANDIDATE_CONFIDENCE must be within 0.05..OPENVOCAB_NAME_CONFIDENCE",
+        )
+        _require(
+            self.name_confidence <= self.sure_confidence <= 0.99,
+            "OPENVOCAB_SURE_CONFIDENCE must be within OPENVOCAB_NAME_CONFIDENCE..0.99",
+        )
+        _require(self.confirm_results >= 1, "OPENVOCAB_CONFIRM_RESULTS must be >= 1")
+        _require(self.clear_results >= 1, "OPENVOCAB_CLEAR_RESULTS must be >= 1")
+        _require(self.max_age_seconds > 0.0, "OPENVOCAB_MAX_AGE_SECONDS must be > 0")
+        _require(0.0 <= self.crop_padding <= 3.0, "OPENVOCAB_CROP_PADDING must be within 0..3")
+        _require(1 <= self.threads <= 16, "OPENVOCAB_THREADS must be within 1..16")
 
 
 @dataclass(frozen=True)
@@ -223,12 +275,44 @@ class AssistantConfig:
     cooldown_seconds: float = 5.0  # the same announcement is not repeated within this time
     min_gap_seconds: float = 1.5  # minimum pause between two announcements of any kind
     repeat_after_seconds: float = 0.0  # 0 = say it once per appearance; > 0 = repeat while it stays in view
-    announce_unknown: bool = True  # say "Unknown object detected." for low-confidence objects in your hand
+    announce_unknown: bool = True  # say "I can see an object in your hand, but I cannot identify it" for unclear objects
+    user_name: str = "Abdul Sattar"  # the assistant addresses you by this name; empty = no name
+    greet_first: bool = True  # the first announcement of a session starts with "Hello <name>,"
 
     def __post_init__(self) -> None:
+        _require(len(self.user_name) <= 60, "ASSISTANT_USER_NAME must be at most 60 characters")
+        _require(
+            all(ch.isprintable() for ch in self.user_name),
+            "ASSISTANT_USER_NAME must not contain control characters",
+        )
         _require(self.cooldown_seconds >= 0.0, "ASSISTANT_COOLDOWN_SECONDS must be >= 0")
         _require(self.min_gap_seconds >= 0.0, "ASSISTANT_MIN_GAP_SECONDS must be >= 0")
         _require(self.repeat_after_seconds >= 0.0, "ASSISTANT_REPEAT_AFTER_SECONDS must be >= 0")
+
+
+@dataclass(frozen=True)
+class ActivityConfig:
+    """The detection gallery: a snapshot is saved when a new object appears in your hand.
+
+    Snapshots stay in a local folder (git-ignored); nothing is uploaded.  By default only a crop
+    around the hand and the object is saved - not the whole camera frame.
+    """
+
+    enabled: bool = True  # automatic snapshots on a new detection (switch off in the dashboard or here)
+    folder: str = "activity"  # relative paths are resolved from the project folder
+    only_in_hand: bool = True  # save objects held or near a hand; False also saves objects seen on their own
+    full_frame: bool = False  # True saves the whole camera frame (includes your face) instead of a crop
+    capture_cooldown_seconds: float = 10.0  # the same object is not saved again within this time
+    min_gap_seconds: float = 1.0  # minimum pause between two snapshots of any kind
+    jpeg_quality: int = 88
+    max_images: int = 200  # the oldest snapshots are deleted beyond this, so the folder cannot grow forever
+
+    def __post_init__(self) -> None:
+        _require(bool(self.folder.strip()), "ACTIVITY_FOLDER must not be empty")
+        _require(self.capture_cooldown_seconds >= 0.0, "ACTIVITY_CAPTURE_COOLDOWN_SECONDS must be >= 0")
+        _require(self.min_gap_seconds >= 0.0, "ACTIVITY_MIN_GAP_SECONDS must be >= 0")
+        _require(30 <= self.jpeg_quality <= 100, "ACTIVITY_JPEG_QUALITY must be within 30..100")
+        _require(1 <= self.max_images <= 5000, "ACTIVITY_MAX_IMAGES must be within 1..5000")
 
 
 @dataclass(frozen=True)
@@ -273,7 +357,9 @@ class Settings:
     phone: PhoneConfig = field(default_factory=PhoneConfig)
     hands: HandsConfig = field(default_factory=HandsConfig)
     objects: ObjectsConfig = field(default_factory=ObjectsConfig)
+    openvocab: OpenVocabConfig = field(default_factory=OpenVocabConfig)
     assistant: AssistantConfig = field(default_factory=AssistantConfig)
+    activity: ActivityConfig = field(default_factory=ActivityConfig)
     alerts: AlertConfig = field(default_factory=AlertConfig)
     session: SessionConfig = field(default_factory=SessionConfig)
 
@@ -369,7 +455,9 @@ def load_settings(
         "phone": PhoneConfig,
         "hands": HandsConfig,
         "objects": ObjectsConfig,
+        "openvocab": OpenVocabConfig,
         "assistant": AssistantConfig,
+        "activity": ActivityConfig,
         "alerts": AlertConfig,
         "session": SessionConfig,
     }

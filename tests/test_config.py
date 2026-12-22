@@ -164,6 +164,22 @@ def test_recognition_environment_overrides() -> None:
         ({"ASSISTANT_COOLDOWN_SECONDS": "-1"}, "ASSISTANT_COOLDOWN_SECONDS"),
         ({"ASSISTANT_MIN_GAP_SECONDS": "-1"}, "ASSISTANT_MIN_GAP_SECONDS"),
         ({"ASSISTANT_REPEAT_AFTER_SECONDS": "-1"}, "ASSISTANT_REPEAT_AFTER_SECONDS"),
+        ({"ASSISTANT_USER_NAME": "x" * 61}, "ASSISTANT_USER_NAME"),
+        ({"OBJECTS_SURE_CONFIDENCE": "0.3"}, "OBJECTS_SURE_CONFIDENCE"),  # may not be below the name threshold
+        ({"ACTIVITY_JPEG_QUALITY": "5"}, "ACTIVITY_JPEG_QUALITY"),
+        ({"ACTIVITY_MAX_IMAGES": "0"}, "ACTIVITY_MAX_IMAGES"),
+        ({"ACTIVITY_CAPTURE_COOLDOWN_SECONDS": "-1"}, "ACTIVITY_CAPTURE_COOLDOWN_SECONDS"),
+        ({"OPENVOCAB_MODEL": "  "}, "OPENVOCAB_MODEL"),
+        ({"OPENVOCAB_INTERVAL_SECONDS": "-1"}, "OPENVOCAB_INTERVAL_SECONDS"),
+        ({"OPENVOCAB_NAME_CONFIDENCE": "1.5"}, "OPENVOCAB_NAME_CONFIDENCE"),
+        ({"OPENVOCAB_MARGIN": "-0.1"}, "OPENVOCAB_MARGIN"),
+        ({"OPENVOCAB_CANDIDATE_CONFIDENCE": "0.9"}, "OPENVOCAB_CANDIDATE_CONFIDENCE"),  # may not exceed the name threshold
+        ({"OPENVOCAB_SURE_CONFIDENCE": "0.3"}, "OPENVOCAB_SURE_CONFIDENCE"),  # may not be below the name threshold
+        ({"OPENVOCAB_CONFIRM_RESULTS": "0"}, "OPENVOCAB_CONFIRM_RESULTS"),
+        ({"OPENVOCAB_CLEAR_RESULTS": "0"}, "OPENVOCAB_CLEAR_RESULTS"),
+        ({"OPENVOCAB_MAX_AGE_SECONDS": "0"}, "OPENVOCAB_MAX_AGE_SECONDS"),
+        ({"OPENVOCAB_CROP_PADDING": "9"}, "OPENVOCAB_CROP_PADDING"),
+        ({"OPENVOCAB_THREADS": "0"}, "OPENVOCAB_THREADS"),
     ],
 )
 def test_invalid_recognition_settings_are_rejected_with_the_setting_name(env: dict, name: str) -> None:
@@ -180,3 +196,41 @@ def test_resolve_path_is_relative_to_the_project_root() -> None:
     assert resolve_path("models/x.pt").parts[-2:] == ("models", "x.pt")
     absolute = Path.cwd().resolve()
     assert resolve_path(absolute) == absolute
+
+
+def test_the_assistant_is_personal_and_the_gallery_is_private_by_default() -> None:
+    s = Settings()
+    assert s.assistant.user_name == "Abdul Sattar" and s.assistant.greet_first
+    # Snapshots are a crop around hand and object, kept in a local folder; the whole frame is opt-in.
+    assert s.activity.enabled and s.activity.only_in_hand and not s.activity.full_frame
+    assert s.activity.folder == "activity"
+
+
+def test_the_name_and_the_gallery_can_be_changed_from_the_environment() -> None:
+    s = load_settings(
+        env_file=None,
+        environ={"ASSISTANT_USER_NAME": "Sam", "ACTIVITY_ENABLED": "false", "ACTIVITY_FULL_FRAME": "true", "ACTIVITY_MAX_IMAGES": "20"},
+    )
+    assert s.assistant.user_name == "Sam"
+    assert not s.activity.enabled and s.activity.full_frame and s.activity.max_images == 20
+
+
+def test_open_vocabulary_recognition_is_on_by_default_and_every_value_can_be_overridden() -> None:
+    assert Settings().openvocab.enabled and Settings().openvocab.auto_download
+    s = load_settings(
+        env_file=None,
+        environ={
+            "OPENVOCAB_ENABLED": "false",
+            "OPENVOCAB_MODEL": "C:/models/owlvit",
+            "OPENVOCAB_AUTO_DOWNLOAD": "false",
+            "OPENVOCAB_EXTRA_LABELS": "stapler, lanyard",
+            "OPENVOCAB_THREADS": "3",
+        },
+    )
+    assert not s.openvocab.enabled and not s.openvocab.auto_download
+    assert s.openvocab.model == "C:/models/owlvit" and s.openvocab.threads == 3
+    assert s.openvocab.extra_labels == "stapler, lanyard"
+
+
+def test_an_empty_name_means_no_name() -> None:
+    assert Settings().updated("assistant", user_name="").assistant.user_name == ""

@@ -29,6 +29,7 @@ GRAY = (160, 160, 160)
 WHITE = (245, 245, 245)
 BLACK = (0, 0, 0)
 SKY = (235, 190, 60)  # hands (a light blue, clearly different from the green face mesh)
+VIOLET = (214, 96, 190)  # unknown objects: unlike every other colour on screen (gray means "still confirming")
 
 ASSOCIATION_COLORS: dict[Association, tuple[int, int, int]] = {
     Association.HELD: GREEN,
@@ -119,31 +120,54 @@ def draw_hands(frame: np.ndarray, hands: HandsStatus) -> np.ndarray:
 
 
 def _object_label(obj: RecognizedObject) -> str:
+    """``"Cup 80% - holding"``; a trailing ``?`` marks a *guess* (low confidence), never a confirmed name."""
     word = ASSOCIATION_WORDS[obj.association]
-    text = f"{obj.display_name} {obj.confidence:.0%}"
+    mark = "?" if obj.uncertain and not obj.is_unknown else ""
+    text = f"{obj.display_name}{mark} {obj.confidence:.0%}"
     return f"{text} - {word}" if word and obj.confirmed else text
+
+
+def _label_chip(
+    frame: np.ndarray, text: str, x: int, box_top: int, box_bottom: int, color: tuple[int, int, int]
+) -> None:
+    """A filled, dark-text label next to a box: below it, else above it, else inside its top edge.
+
+    A solid chip stays readable on any background (a plain coloured string disappears on a bright
+    wall) and the name is always attached to the object it describes.
+    """
+    height, width = frame.shape[:2]
+    (text_w, text_h), baseline = cv2.getTextSize(text, _FONT, 0.55, 1)
+    pad = 4
+    chip_w, chip_h = text_w + 2 * pad, text_h + baseline + 2 * pad
+    left = max(0, min(x, width - chip_w))
+    top = box_bottom + 1
+    if top + chip_h > height:
+        top = box_top - chip_h - 1
+    if top < 0:
+        top = max(0, min(box_top + 2, height - chip_h))
+    cv2.rectangle(frame, (left, top), (left + chip_w, top + chip_h), color, -1)
+    cv2.putText(frame, text, (left + pad, top + pad + text_h), _FONT, 0.55, BLACK, 1, cv2.LINE_AA)
 
 
 def draw_objects(frame: np.ndarray, recognition: RecognitionStatus) -> np.ndarray:
     """Draw recognised objects: name, confidence and how they relate to the hand.
 
-    Green = held, amber = near the hand, light blue = seen on its own, gray = unknown or still
-    being confirmed.  The label sits *below* the box so it never collides with the red phone label.
+    Green = held, amber = near the hand, light blue = seen on its own, violet = unknown object,
+    gray = still being confirmed.  The name sits on a solid chip *below* the box so it never collides
+    with the red phone label that is drawn above.
     """
-    height, width = frame.shape[:2]
     for obj in (*recognition.candidates, *recognition.objects):
         x1, y1, x2, y2 = obj.box
         x1, y1, x2, y2 = x1 - 3, y1 - 3, x2 + 3, y2 + 3  # keep clear of the phone box drawn on the same object
         if not obj.confirmed:
             color, thickness = GRAY, 1
         elif obj.is_unknown:
-            color, thickness = GRAY, 2
+            color, thickness = VIOLET, 2
         else:
             color, thickness = ASSOCIATION_COLORS[obj.association], 2
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, thickness)
         label = _object_label(obj) if obj.confirmed else f"{obj.display_name}? {obj.confidence:.0%}"
-        y = y2 + 18 if y2 + 24 < height else max(16, y2 - 8)
-        put_text(frame, label, (max(4, min(x1, width - 200)), y), 0.55, color, 2)
+        _label_chip(frame, label, x1, y1, y2, color)
     return frame
 
 
@@ -163,6 +187,8 @@ def draw_status_banner(frame: np.ndarray, snapshot: FocusSnapshot, fps: float | 
     recognition = snapshot.recognition
     if recognition.hands.enabled:
         lines.append(f"hands {recognition.hands.count}")
+    if recognition.objects:
+        lines.append(f"objects {len(recognition.objects)}")
     if recognition.primary is not None:
         lines.append(f"object: {recognition.primary.display_name} ({ASSOCIATION_WORDS[recognition.primary.association] or 'seen'})")
     if fps is not None:

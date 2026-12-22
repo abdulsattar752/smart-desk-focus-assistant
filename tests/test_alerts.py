@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from src.alerts.voice_alert import ALERT_MESSAGES, AlertCooldown, AlertType, VoiceAlertManager
+from src.alerts.voice_alert import ALERT_MESSAGES, AlertCooldown, AlertType, VoiceAlertManager, speak_test
 from src.utils.config import AlertConfig
 from tests.helpers import FakeClock
 
@@ -322,3 +322,41 @@ def test_invalid_alert_config_rejected(bad: dict) -> None:
 
     with pytest.raises(ConfigError):
         AlertConfig(**bad)
+
+
+class TestVoiceTest:
+    """The "Test voice" button: speak once with the configured speed and volume, then clean up."""
+
+    def test_speak_test_uses_the_configured_rate_and_volume(self) -> None:
+        speaker = FakeSpeaker()
+        ok, message = speak_test(AlertConfig(speech_rate=150, volume=0.3), "Hello Abdul Sattar, this is a test.", lambda: speaker)
+        assert ok, message
+        assert speaker.spoken == [("Hello Abdul Sattar, this is a test.", 150, 0.3)]
+
+    def test_speak_test_waits_until_the_sentence_is_finished(self) -> None:
+        speaker = FakeSpeaker(duration=0.3)
+        started = time.perf_counter()
+        ok, _ = speak_test(AlertConfig(), "A slightly longer sentence.", lambda: speaker)
+        assert ok and speaker.spoken, "the sentence must have been spoken, not abandoned"
+        assert time.perf_counter() - started >= 0.25
+
+    def test_speak_test_reports_a_missing_speech_engine(self) -> None:
+        def broken() -> FakeSpeaker:
+            raise RuntimeError("no SAPI voices installed")
+
+        ok, message = speak_test(AlertConfig(), "hi", broken)
+        assert not ok and "no SAPI voices installed" in message
+
+    def test_speak_test_stops_its_thread(self) -> None:
+        before = {t.name for t in threading.enumerate()}
+        speak_test(AlertConfig(), "hi", FakeSpeaker)
+        assert {t.name for t in threading.enumerate()} <= before | {"MainThread"}
+
+    def test_wait_until_done_times_out_when_speech_never_ends(self) -> None:
+        manager, _, _ = make_manager(speaker=FakeSpeaker(duration=0.6))
+        try:
+            assert manager.say("long")
+            assert not manager.wait_until_done(timeout=0.1)
+            assert manager.wait_until_done(timeout=3.0)
+        finally:
+            manager.stop()

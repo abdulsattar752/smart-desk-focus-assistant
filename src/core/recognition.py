@@ -27,6 +27,7 @@ Honesty notes
 from __future__ import annotations
 
 import logging
+import dataclasses
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -78,6 +79,10 @@ class RecognizedObject:
             the last few YOLO runs).
         evidence: One sentence explaining the association.
         confirmed: True once it was seen in enough consecutive YOLO runs.
+        source: Which recogniser named it: ``"yolo"`` (fast, 80 COCO classes) or ``"openvocab"``
+            (text-prompted model, the everyday-object vocabulary).
+        uncertain: The name is a good guess rather than a sure thing (confidence below
+            ``OBJECTS_SURE_CONFIDENCE``).  The voice then says "appears to be" instead of "you are holding".
     """
 
     label: str
@@ -86,6 +91,8 @@ class RecognizedObject:
     association: Association = Association.NONE
     evidence: str = ""
     confirmed: bool = False
+    source: str = "yolo"
+    uncertain: bool = False
 
     @property
     def is_unknown(self) -> bool:
@@ -363,6 +370,9 @@ class RecognitionEngine:
         else:
             confirmed, pending = self._tracker.snapshot()
 
+        sure = settings.objects.sure_confidence
+        confirmed = [dataclasses.replace(o, uncertain=o.confidence < sure) for o in confirmed]
+        pending = [dataclasses.replace(o, uncertain=o.confidence < sure) for o in pending]
         status = RecognitionStatus(
             objects_enabled=True,
             hands=hands_status,

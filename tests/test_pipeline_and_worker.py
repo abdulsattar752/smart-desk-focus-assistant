@@ -271,7 +271,7 @@ def build_assistant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, virtual_sle
         .updated("face", draw_landmarks=False)
         .updated("hands", draw_landmarks=False)
         .updated("attention", calibration_seconds=0.0, pose_smoothing=1.0)
-        .updated("assistant", **assistant)
+        .updated("assistant", **{"user_name": "", **assistant})  # name-free sentences unless a test asks for one
     )
     camera, voice, face, recognition = FakeCamera(log), FakeVoice(log), FakeFace(log), FakeRecognition()
     clock = FakeClock()
@@ -292,7 +292,102 @@ def run_steps(pipeline: MonitoringPipeline, seconds: float, fps: int = 30) -> Fr
     return result
 
 
+class TestActivityCapture:
+    """Through the whole pipeline: a new object in the hand is saved to the gallery once."""
+
+    def test_a_held_object_is_saved_once_and_reported_in_the_frame_result(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, _, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep, user_name="Abdul Sattar")
+        recognition.status = held_status("cell phone")
+        last = run_steps(pipeline, 3.0)
+        store = pipeline._activity.store
+        records = store.records()
+        assert len(records) == 1, "90 frames of the same object must give one snapshot"
+        assert (records[0].label, records[0].association, records[0].status) == ("mobile phone", "held", "confirmed")
+        assert records[0].sentence == "Abdul Sattar, you are holding a mobile phone."
+        assert last.last_capture is not None and last.last_capture.id == records[0].id
+        assert store.image_bytes(records[0])[:2] == b"\xff\xd8"
+
+    def test_changing_objects_saves_each_one(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, _, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        for label in ("cell phone", "book", "cup"):
+            recognition.status = held_status(label)
+            run_steps(pipeline, 2.0)
+        assert [r.label for r in pipeline._activity.store.records()] == ["cup", "book", "mobile phone"]
+
+    def test_switching_capture_off_while_running_stops_saving(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, _, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        pipeline.apply_settings(pipeline.settings.updated("activity", enabled=False))
+        recognition.status = held_status("book")
+        last = run_steps(pipeline, 2.0)
+        assert pipeline._activity.store.records() == [] and last.last_capture is None
+
+    def test_capture_does_not_depend_on_the_voice_being_on(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep, voice_enabled=False)
+        recognition.status = held_status("book")
+        run_steps(pipeline, 2.0)
+        assert voice.said == [] and len(pipeline._activity.store.records()) == 1
+
+    def test_an_empty_hand_saves_nothing(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        run_steps(pipeline, 3.0)
+        assert pipeline._activity.store.records() == []
+
+    def test_the_saved_picture_starts_from_the_clean_frame(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        """The overlay (status banner, mesh) is drawn after the snapshot, so it must not be baked into it."""
+        pipeline, _, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        pipeline.apply_settings(pipeline.settings.updated("activity", full_frame=True))
+        recognition.status = held_status("book")
+        last = run_steps(pipeline, 2.0)
+        assert last.frame[10:40, 10:200].std() > 40, "premise: the live preview does have the status chip there"
+        record = pipeline._activity.store.records()[0]
+        import cv2
+        import numpy as np
+
+        saved = cv2.imdecode(np.frombuffer(pipeline._activity.store.image_bytes(record), np.uint8), cv2.IMREAD_COLOR)
+        banner_region = saved[10:40, 10:200]  # where the state chip ("FOCUSED", ...) is drawn on the live preview
+        assert banner_region.std() < 40, "the live status chip must not appear in the saved snapshot"
+
+
 class TestVoiceAssistantFlow:
+    def test_the_voice_test_speaks_even_when_the_assistant_is_switched_off(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition, *_ = build_assistant(
+            tmp_path, monkeypatch, virtual_sleep, user_name="Abdul Sattar", voice_enabled=False
+        )
+        pipeline.request_voice_test()
+        run_steps(pipeline, 1.0)
+        assert len(voice.said) == 1 and voice.said[0].startswith("Hello Abdul Sattar, this is a voice test")
+        run_steps(pipeline, 1.0)
+        assert len(voice.said) == 1, "a test request is consumed once"
+
+    def test_a_busy_speech_engine_delays_the_voice_test_instead_of_losing_it(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        voice.say_ok = False
+        pipeline.request_voice_test()
+        run_steps(pipeline, 1.0)
+        assert voice.said == []
+        voice.say_ok = True
+        run_steps(pipeline, 0.5)
+        assert len(voice.said) == 1 and "voice test" in voice.said[0]
+
+    def test_the_voice_test_is_dropped_when_there_is_no_speech_engine(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
+        voice._available = False
+        voice.say_ok = False
+        pipeline.request_voice_test()
+        run_steps(pipeline, 0.5)
+        voice._available, voice.say_ok = True, True
+        run_steps(pipeline, 0.5)
+        assert voice.said == [], "no engine: the request must not pile up and fire later"
+
+    def test_the_assistant_addresses_the_user_by_name_through_the_whole_pipeline(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep, user_name="Abdul Sattar")
+        recognition.status = held_status("book")
+        run_steps(pipeline, 2.0)
+        assert voice.said == ["Hello Abdul Sattar, you are holding a book."]
+        recognition.status = held_status("cup")
+        run_steps(pipeline, 3.0)
+        assert voice.said[-1] == "Abdul Sattar, you are holding a cup."
+
     def test_a_held_object_is_announced_once_not_on_every_frame(self, tmp_path, monkeypatch, virtual_sleep) -> None:
         pipeline, voice, recognition, *_ = build_assistant(tmp_path, monkeypatch, virtual_sleep)
         recognition.status = held_status("cell phone")
@@ -403,6 +498,7 @@ class FakePipeline:
         self.stopped = 0
         self.applied: list[Settings] = []
         self.recalibrations = 0
+        self.voice_tests = 0
         self.thread_name: str | None = None
         FakePipeline.instances.append(self)
 
@@ -428,6 +524,9 @@ class FakePipeline:
 
     def recalibrate(self) -> None:
         self.recalibrations += 1
+
+    def request_voice_test(self) -> None:
+        self.voice_tests += 1
 
 
 def wait_for(predicate, timeout: float = 3.0) -> bool:
@@ -502,6 +601,19 @@ class TestVisionWorker:
             assert pipeline.applied[-1] is new
             time.sleep(0.05)
             assert pipeline.recalibrations == 1  # a request is consumed once, not repeated every frame
+        finally:
+            worker.stop()
+
+    def test_a_voice_test_request_reaches_the_pipeline_once(self) -> None:
+        worker = make_worker()
+        worker.start()
+        try:
+            wait_for(lambda: worker.read().status == STATUS_RUNNING)
+            worker.request_voice_test()
+            pipeline = FakePipeline.instances[0]
+            assert wait_for(lambda: pipeline.voice_tests == 1)
+            time.sleep(0.05)
+            assert pipeline.voice_tests == 1
         finally:
             worker.stop()
 

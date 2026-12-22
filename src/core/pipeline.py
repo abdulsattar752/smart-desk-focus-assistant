@@ -19,8 +19,9 @@ from typing import Callable
 
 import numpy as np
 
-from src.alerts.announcer import AnnouncementRecord, ObjectAnnouncer
+from src.alerts.announcer import AnnouncementRecord, ObjectAnnouncer, sentence_for, voice_test_sentence
 from src.alerts.voice_alert import AlertRecord, VoiceAlertManager
+from src.core.activity import ActivityRecord, ActivityRecorder
 from src.core.focus_engine import FocusEngine, FocusSnapshot, alert_for_state
 from src.core.session_manager import SessionManager, SessionStats
 from src.utils.camera import Camera
@@ -42,6 +43,7 @@ class FrameResult:
         last_alert: The most recent voice alert that was queued, if any.
         voice_available: Whether the speech engine is running.
         last_announcement: The most recent object announcement that was queued, if any.
+        last_capture: The most recent detection snapshot saved to the gallery, if any.
     """
 
     frame: np.ndarray
@@ -51,6 +53,7 @@ class FrameResult:
     last_alert: AlertRecord | None
     voice_available: bool
     last_announcement: AnnouncementRecord | None = None
+    last_capture: ActivityRecord | None = None
 
 
 class MonitoringPipeline:
@@ -74,6 +77,7 @@ class MonitoringPipeline:
         session: SessionManager | None = None,
         voice: VoiceAlertManager | None = None,
         announcer: ObjectAnnouncer | None = None,
+        activity: ActivityRecorder | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
@@ -83,6 +87,8 @@ class MonitoringPipeline:
         self._session = session or SessionManager(settings.session)
         self._voice = voice or VoiceAlertManager(settings.alerts)
         self._announcer = announcer or ObjectAnnouncer(settings.assistant)
+        self._activity = activity or ActivityRecorder(settings.activity)
+        self._voice_test_pending = False
         self._running = False
         self._fps = 0.0
         self._last_step_end: float | None = None
@@ -127,6 +133,7 @@ class MonitoringPipeline:
         self._engine.start_session()
         self._voice.reset()
         self._announcer.reset()
+        self._activity.reset()
         self._session.start(self._clock())
         self._voice.set_enabled(self._settings.alerts.enabled)
         self._running = True
@@ -166,10 +173,15 @@ class MonitoringPipeline:
         self._voice.update_config(settings.alerts)
         self._voice.set_enabled(settings.alerts.enabled)
         self._announcer.update_config(settings.assistant)
+        self._activity.update_config(settings.activity)
 
     def recalibrate(self) -> None:
         """Re-learn the "looking at the screen" head pose."""
         self._engine.recalibrate()
+
+    def request_voice_test(self) -> None:
+        """Say a short test sentence as soon as the speech thread is free (the dashboard's test button)."""
+        self._voice_test_pending = True
 
     def step(self) -> FrameResult:
         """Process one frame: read, analyse, track the session, speak if needed, annotate.
@@ -187,6 +199,7 @@ class MonitoringPipeline:
         self._session.update(snapshot.state, now)
         self._voice.notify(alert_for_state(snapshot.state, snapshot.state_duration_s, self._settings.alerts))
         self._announce(snapshot, now)
+        self._capture(frame, snapshot, now)  # before the overlay is drawn: the saved picture starts from the clean frame
 
         self._update_fps(now)
         annotated = draw_overlay(
@@ -204,6 +217,7 @@ class MonitoringPipeline:
             last_alert=self._voice.last_alert,
             voice_available=self._voice.available,
             last_announcement=self._announcer.last_record,
+            last_capture=self._activity.last_record,
         )
 
     # ------------------------------------------------------------------ #
@@ -213,9 +227,20 @@ class MonitoringPipeline:
         The cooldown only starts once the speech thread accepted the sentence, so an
         announcement is never lost just because the engine was busy with another one.
         """
+        if self._voice_test_pending:
+            # Works even when the assistant is switched off: it tests the speakers, not the rules.
+            if self._voice.say(voice_test_sentence(self._settings.assistant.user_name)) or not self._voice.available:
+                self._voice_test_pending = False
+            return
         announcement = self._announcer.propose(snapshot.recognition, now)
         if announcement is not None and self._voice.say(announcement.text):
             self._announcer.commit(announcement, now)
+
+    def _capture(self, frame: np.ndarray, snapshot: FocusSnapshot, now: float) -> None:
+        """Save a gallery snapshot when a new object appears in the hand (a no-op when capture is off)."""
+        primary = snapshot.recognition.primary
+        sentence = sentence_for(primary, self._settings.assistant.user_name) if primary is not None else ""
+        self._activity.consider(frame, snapshot.recognition, now, sentence)
 
     # ------------------------------------------------------------------ #
     def _wait_for_slot(self) -> None:

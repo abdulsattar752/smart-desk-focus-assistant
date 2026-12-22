@@ -318,6 +318,27 @@ class VoiceAlertManager:
         logger.info("Voice announcement queued: %s", text)
         return True
 
+    def wait_until_done(self, timeout: float = 15.0) -> bool:
+        """Block until everything queued has been spoken (or ``timeout`` seconds passed).
+
+        Only for short-lived managers such as the "Test voice" button; the live video loop
+        never waits for speech.
+
+        Returns:
+            ``True`` if the queue is empty and nothing is being spoken any more.
+        """
+        deadline = time.monotonic() + timeout
+        quiet_checks = 0
+        while time.monotonic() < deadline:
+            if self._queue.empty() and not self._speaking.is_set():
+                quiet_checks += 1  # three quiet checks in a row: not just the gap between "dequeued" and "speaking"
+                if quiet_checks >= 3:
+                    return True
+            else:
+                quiet_checks = 0
+            time.sleep(0.05)
+        return False
+
     # ------------------------------------------------------------------ #
     # Worker thread
     # ------------------------------------------------------------------ #
@@ -353,3 +374,28 @@ class VoiceAlertManager:
                 speaker.close()
             finally:
                 self._available = False
+
+
+def speak_test(
+    config: AlertConfig,
+    text: str,
+    speaker_factory: Callable[[], Speaker] | None = None,
+    timeout: float = 15.0,
+) -> tuple[bool, str]:
+    """Say ``text`` once with the configured speed and volume (the "Test voice" button when idle).
+
+    A private, short-lived speech thread is used, so this never touches the live monitoring.
+
+    Returns:
+        ``(ok, message)``: ``message`` explains a failure, or confirms the sentence was spoken.
+    """
+    manager = VoiceAlertManager(config, speaker_factory)
+    try:
+        if not manager.start():
+            return False, manager.last_error or "The speech engine could not be started."
+        if not manager.say(text):
+            return False, "The speech engine is busy."
+        manager.wait_until_done(timeout)
+        return True, manager.last_error or "Voice test finished."
+    finally:
+        manager.stop()

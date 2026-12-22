@@ -8,7 +8,14 @@ from __future__ import annotations
 
 import pytest
 
-from src.alerts.announcer import UNKNOWN_SENTENCE, Announcement, ObjectAnnouncer, sentence_for
+from src.alerts.announcer import (
+    UNKNOWN_ALONE,
+    UNKNOWN_IN_HAND,
+    UNKNOWN_NEAR_HAND,
+    Announcement,
+    ObjectAnnouncer,
+    sentence_for,
+)
 from src.core.recognition import RecognitionStatus, RecognizedObject
 from src.detection.hand_object import Association
 from src.detection.object_catalog import UNKNOWN_LABEL
@@ -17,8 +24,8 @@ from src.utils.config import AssistantConfig
 H, N, X = Association.HELD, Association.NEAR, Association.NONE
 
 
-def obj(label: str = "cell phone", assoc: Association = H, conf: float = 0.8) -> RecognizedObject:
-    return RecognizedObject(label, conf, (0, 0, 10, 10), assoc, "", confirmed=True)
+def obj(label: str = "cell phone", assoc: Association = H, conf: float = 0.8, uncertain: bool = False) -> RecognizedObject:
+    return RecognizedObject(label, conf, (0, 0, 10, 10), assoc, "", confirmed=True, uncertain=uncertain)
 
 
 def seen(primary: RecognizedObject | None) -> RecognitionStatus:
@@ -29,6 +36,7 @@ class Harness:
     """Drives an announcer like the pipeline does: propose, 'speak' if the engine is free, commit."""
 
     def __init__(self, **config: object) -> None:
+        config = {"user_name": "", **config}  # most rules are independent of the name; see TestPersonalisation
         self.announcer = ObjectAnnouncer(AssistantConfig(**config))  # type: ignore[arg-type]
         self.t = 0.0
         self.spoken: list[tuple[float, str]] = []
@@ -62,8 +70,9 @@ class TestSentences:
             ("cup", X, "I detected a cup."),
             ("apple", H, "You are holding an apple."),
             ("remote", X, "I detected a remote control."),
-            (UNKNOWN_LABEL, H, UNKNOWN_SENTENCE),
-            (UNKNOWN_LABEL, X, UNKNOWN_SENTENCE),
+            (UNKNOWN_LABEL, H, UNKNOWN_IN_HAND),
+            (UNKNOWN_LABEL, N, UNKNOWN_NEAR_HAND),
+            (UNKNOWN_LABEL, X, UNKNOWN_ALONE),
         ],
     )
     def test_wording(self, label: str, assoc: Association, expected: str) -> None:
@@ -93,7 +102,7 @@ class TestAppearance:
     def test_unknown_object_is_announced_and_can_be_muted(self) -> None:
         loud = Harness()
         loud.hold(obj(UNKNOWN_LABEL, H, 0.3), 2.0)
-        assert loud.texts == [UNKNOWN_SENTENCE]
+        assert loud.texts == [UNKNOWN_IN_HAND]
         muted = Harness(announce_unknown=False)
         muted.hold(obj(UNKNOWN_LABEL, H, 0.3), 2.0)
         assert muted.spoken == []
@@ -206,7 +215,7 @@ class TestVoiceSwitch:
     def test_switching_it_on_announces_what_is_in_view(self) -> None:
         h = Harness(voice_enabled=False)
         h.hold(obj("cell phone", H), 3.0)
-        h.announcer.update_config(AssistantConfig(voice_enabled=True))
+        h.announcer.update_config(AssistantConfig(voice_enabled=True, user_name=""))
         h.hold(obj("cell phone", H), 1.0)
         assert h.texts == ["You are holding a mobile phone."]
 
@@ -229,3 +238,102 @@ class TestVoiceSwitch:
         announcer = ObjectAnnouncer(AssistantConfig())
         status = RecognitionStatus(objects_enabled=False, primary=obj("cup", H))
         assert announcer.propose(status, 1.0) is None
+
+
+class TestPersonalisation:
+    """The assistant talks to a person: it uses the configured name and says how sure it is."""
+
+    NAME = "Abdul Sattar"
+
+    def test_every_sentence_starts_with_the_name(self) -> None:
+        assert sentence_for(obj("book", H), self.NAME) == "Abdul Sattar, you are holding a book."
+        assert sentence_for(obj("cup", N), self.NAME) == "Abdul Sattar, I detected a cup near your hand."
+        assert sentence_for(obj("cup", X), self.NAME) == "Abdul Sattar, I detected a cup."
+
+    def test_the_required_unidentified_sentence_is_exact(self) -> None:
+        assert sentence_for(obj(UNKNOWN_LABEL, H, 0.3), self.NAME) == (
+            "Abdul Sattar, I can see an object in your hand, but I cannot identify it confidently."
+        )
+
+    def test_a_first_announcement_can_greet(self) -> None:
+        assert sentence_for(obj("cell phone", H), self.NAME, greeting=True) == (
+            "Hello Abdul Sattar, you are holding a mobile phone."
+        )
+
+    def test_an_empty_name_means_no_name_and_no_greeting(self) -> None:
+        assert sentence_for(obj("book", H), "", greeting=True) == "You are holding a book."
+        assert sentence_for(obj("book", H), "   ") == "You are holding a book."
+
+    @pytest.mark.parametrize(
+        "assoc, expected",
+        [
+            (H, "This appears to be a glass."),
+            (N, "I think I see a glass near your hand."),
+            (X, "I think I see a glass."),
+        ],
+    )
+    def test_an_uncertain_name_is_never_stated_as_fact(self, assoc: Association, expected: str) -> None:
+        assert sentence_for(obj("glass", assoc, 0.5, uncertain=True)) == expected
+        assert "holding" not in sentence_for(obj("glass", assoc, 0.5, uncertain=True))
+
+    def test_only_the_first_announcement_greets(self) -> None:
+        h = Harness(user_name=self.NAME)
+        h.hold(obj("cell phone", H), 2.0)
+        h.hold(obj("book", H), 3.0)
+        assert h.texts == [
+            "Hello Abdul Sattar, you are holding a mobile phone.",
+            "Abdul Sattar, you are holding a book.",
+        ]
+
+    def test_greeting_can_be_switched_off(self) -> None:
+        h = Harness(user_name=self.NAME, greet_first=False)
+        h.hold(obj("book", H), 2.0)
+        assert h.texts == ["Abdul Sattar, you are holding a book."]
+
+    def test_a_greeting_that_was_not_spoken_is_not_used_up(self) -> None:
+        """If the speech engine was busy the proposal is retried; it must still greet."""
+        h = Harness(user_name=self.NAME)
+        h.engine_busy = True
+        h.hold(obj("book", H), 1.0)
+        assert h.spoken == []
+        h.engine_busy = False
+        h.hold(obj("book", H), 0.5)
+        assert h.texts == ["Hello Abdul Sattar, you are holding a book."]
+
+    def test_reset_starts_a_new_session_with_a_new_greeting(self) -> None:
+        h = Harness(user_name=self.NAME)
+        h.hold(obj("book", H), 2.0)
+        h.announcer.reset()
+        h.t += 30
+        h.hold(obj("book", H), 2.0)
+        assert h.texts[-1].startswith("Hello Abdul Sattar,")
+
+    def test_a_sure_name_after_an_uncertain_one_is_announced(self) -> None:
+        h = Harness()
+        h.hold(obj("glass", H, 0.5, uncertain=True), 2.0)
+        h.hold(obj("glass", H, 0.8), 2.0)
+        assert h.texts == ["This appears to be a glass.", "You are holding a glass."]
+
+    def test_a_less_sure_name_after_a_sure_one_is_silent(self) -> None:
+        h = Harness()
+        h.hold(obj("glass", H, 0.8), 2.0)
+        h.hold(obj("glass", H, 0.5, uncertain=True), 2.0)
+        assert h.texts == ["You are holding a glass."]
+
+    def test_the_record_keeps_the_confidence_for_the_dashboard(self) -> None:
+        h = Harness()
+        h.hold(obj("book", H, 0.83), 1.0)
+        record = h.announcer.last_record
+        assert record is not None and record.confidence == pytest.approx(0.83) and not record.uncertain
+
+
+class TestDefaultConfig:
+    def test_the_default_user_is_abdul_sattar_and_greeting_is_on(self) -> None:
+        cfg = AssistantConfig()
+        assert cfg.user_name == "Abdul Sattar" and cfg.greet_first
+
+    def test_a_control_character_in_the_name_is_rejected(self) -> None:
+        from src.utils.config import ConfigError
+
+        with pytest.raises(ConfigError):
+            AssistantConfig(user_name="Abdul\x00Sattar")
