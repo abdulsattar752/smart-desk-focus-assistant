@@ -71,22 +71,28 @@ class CameraConfig:
 
 @dataclass(frozen=True)
 class PictureConfig:
-    """Automatic picture clean-up applied to every camera frame (brightness and colour).
+    """Automatic picture clean-up applied to every camera frame (brightness, colour, grain and sharpness).
 
-    Many webcams leave the picture dark and dull indoors.  When this is on, each frame is metered
-    and gently brightened toward ``brightness``, a strong colour cast is reduced and the colours are
-    given a little more life.  It only changes how the picture looks; it never moves anything
-    (face landmarks, boxes and hands are all found on the corrected frame, so they line up).
+    Many webcams leave the picture dark, dull and grainy indoors.  When this is on, each frame is
+    metered and gently brightened toward ``brightness`` (keeping the blacks black), a strong colour cast
+    is reduced, the colours are given a little more life and the grain a dark room produces is averaged
+    away in the parts of the picture that are not moving.  ``sharpen`` only affects the picture
+    *shown* in the dashboard.  It never moves anything (face landmarks, boxes and hands are all found
+    on the corrected frame, so they line up).
     """
 
     enabled: bool = True
     brightness: float = 0.44  # target average brightness of the middle of the picture, 0..1 (0.44 = a normal indoor photo)
     color: float = 1.12  # colour strength: 1.0 = unchanged, above 1 = more vivid
     white_balance: bool = True  # reduce a strong colour cast (a yellow lamp, a blue screen glow)
+    denoise: float = 0.6  # grain reduction in still areas: 0 = off, 0.9 = strongest (moving parts are never smoothed)
+    sharpen: float = 0.5  # crispness of the dashboard preview: 0 = as captured, 1.5 = strongest (detectors are unaffected)
 
     def __post_init__(self) -> None:
         _require(0.25 <= self.brightness <= 0.70, "PICTURE_BRIGHTNESS must be within 0.25..0.70")
         _require(0.5 <= self.color <= 1.6, "PICTURE_COLOR must be within 0.5..1.6")
+        _require(0.0 <= self.denoise <= 0.9, "PICTURE_DENOISE must be within 0..0.9")
+        _require(0.0 <= self.sharpen <= 1.5, "PICTURE_SHARPEN must be within 0..1.5")
 
 
 @dataclass(frozen=True)

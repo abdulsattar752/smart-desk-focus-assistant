@@ -100,6 +100,7 @@ from src.core.worker import (  # noqa: E402
     WorkerState,
 )
 from src.utils.config import ConfigError, Settings, load_settings  # noqa: E402
+from src.utils.picture import prepare_preview  # noqa: E402
 from src.utils.logger import configure_logging  # noqa: E402
 from src.utils.media import convert_to_mp4, find_ffmpeg  # noqa: E402
 
@@ -423,7 +424,8 @@ def render_vision(settings: Settings, state: WorkerState) -> None:
     with preview:
         with st.container(key="hx_preview"):  # the page's scan-line effect is kept off the camera picture
             st.image(
-                frame_to_jpeg(result.frame),
+                # Shrunk and sharpened for the eye only: detection and the saved pictures use the full frame.
+                frame_to_jpeg(prepare_preview(result.frame, sharpen=settings.picture.sharpen if settings.picture.enabled else 0.0)),
                 width="stretch",
                 alt=f"Live webcam preview with detection overlay. Current state: {snapshot.state.value.lower()}.",
             )
@@ -949,9 +951,9 @@ def render_settings(base: Settings) -> None:
         st.toggle(
             "Improve picture",
             key="picture_enabled",
-            help="Brightens a dark webcam picture and gives the colours a little more life, before anything is "
-            "detected. It does not change skin tone on purpose: it meters the whole middle of the picture, not "
-            "the face. Turn it off to see the camera's own picture.",
+            help="Brightens a dark webcam picture, keeps the blacks deep, averages the grain away in still parts and "
+            "gives the colours a little more life, before anything is detected. It does not change skin tone on "
+            "purpose: it meters the whole middle of the picture, not the face. Turn it off to see the camera's own picture.",
         )
     with thresholds:
         with st.expander("Focus thresholds", icon=":material/tune:"):

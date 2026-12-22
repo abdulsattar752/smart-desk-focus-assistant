@@ -192,12 +192,13 @@ class TestPictureControls:
         assert settings_from_controls(Settings(), values).assistant.welcome_enabled is False
 
     def test_the_controls_map_to_the_picture_section(self) -> None:
-        for key, field in [("picture_enabled", "enabled"), ("picture_white_balance", "white_balance"), ("picture_brightness", "brightness"), ("picture_color", "color")]:
+        for key, field in [("picture_enabled", "enabled"), ("picture_white_balance", "white_balance"), ("picture_brightness", "brightness"), ("picture_color", "color"), ("picture_denoise", "denoise"), ("picture_sharpen", "sharpen")]:
             assert CONTROL_FIELDS[key] == ("picture", field)
 
     def test_the_sliders_start_at_the_configured_values(self) -> None:
         values = controls_from_settings(Settings())
         assert values["picture_brightness"] == pytest.approx(0.44) and values["picture_color"] == pytest.approx(1.12)
+        assert values["picture_denoise"] == pytest.approx(0.6) and values["picture_sharpen"] == pytest.approx(0.5)
         assert values["picture_enabled"] is True and values["picture_white_balance"] is True
 
     def test_slider_ranges_are_inside_what_the_config_accepts(self) -> None:

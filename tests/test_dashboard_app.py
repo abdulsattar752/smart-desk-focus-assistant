@@ -101,7 +101,7 @@ class TestIdle:
                 "Reduce a colour cast",
             ]
         )
-        assert len(at.slider) == 16
+        assert len(at.slider) == 18
         assert at.number_input(key="camera_index").disabled is False
 
     def test_the_voice_assistant_has_its_own_switch_separate_from_focus_alerts(self) -> None:
@@ -458,3 +458,64 @@ class TestHackerBranding:
         headings = [header.value for header in at.header]
         assert "Live AI Vision" in " ".join(headings)
         assert not any(">" in heading for heading in headings), "the '>' prompt is drawn by CSS, never put into the text"
+
+
+class TestPreviewPicture:
+    """The picture on the page is the sharpened preview; the controls for it are in the Picture quality panel."""
+
+    @staticmethod
+    def spy(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+        import app.dashboard as dashboard
+
+        calls: list[float] = []
+        real = dashboard.prepare_preview
+
+        def spy(frame, sharpen=0.0, **kwargs):
+            calls.append(sharpen)
+            return real(frame, sharpen=sharpen, **kwargs)
+
+        monkeypatch.setattr(dashboard, "prepare_preview", spy)
+        return calls
+
+    def test_the_live_picture_is_prepared_with_the_configured_sharpness(
+        self, worker: fakes.FakeWorker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = self.spy(monkeypatch)
+        worker.state = running()
+        at = run_app()
+        assert not at.exception
+        assert calls and calls[-1] == pytest.approx(0.5)
+
+    def test_turning_the_slider_changes_what_is_used(self, worker: fakes.FakeWorker, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self.spy(monkeypatch)
+        worker.state = running()
+        at = run_app()
+        at.slider(key="picture_sharpen").set_value(1.0).run()
+        assert not at.exception
+        assert calls[-1] == pytest.approx(1.0)
+
+    def test_with_improve_picture_off_the_camera_picture_is_shown_as_captured(
+        self, worker: fakes.FakeWorker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = self.spy(monkeypatch)
+        worker.state = running()
+        at = run_app()
+        at.toggle(key="picture_enabled").set_value(False).run()
+        assert not at.exception
+        assert calls[-1] == 0.0
+
+    def test_the_picture_quality_panel_has_all_four_sliders(self) -> None:
+        at = run_app()
+        labels = [s.label for s in at.slider]
+        for expected in ("Picture brightness", "Colour strength", "Grain reduction", "Sharpness (preview only)"):
+            assert expected in labels
+        assert at.slider(key="picture_denoise").value == pytest.approx(0.6)
+        assert at.slider(key="picture_sharpen").value == pytest.approx(0.5)
+
+    def test_the_grain_slider_reaches_the_worker_settings(self, worker: fakes.FakeWorker) -> None:
+        worker.state = running()
+        worker.active = True  # settings are only pushed to a worker that is running
+        at = run_app()
+        at.slider(key="picture_denoise").set_value(0.3).run()
+        assert not at.exception
+        assert worker.updated_with and worker.updated_with[-1].picture.denoise == pytest.approx(0.3)

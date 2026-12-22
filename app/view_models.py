@@ -660,6 +660,8 @@ CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "picture_white_balance": ("picture", "white_balance"),
     "picture_brightness": ("picture", "brightness"),
     "picture_color": ("picture", "color"),
+    "picture_denoise": ("picture", "denoise"),
+    "picture_sharpen": ("picture", "sharpen"),
     "voice_enabled": ("alerts", "enabled"),
     "phone_enabled": ("phone", "enabled"),
     "hands_enabled": ("hands", "enabled"),
@@ -753,6 +755,16 @@ SLIDERS: tuple[SliderSpec, ...] = (
         "1.00 leaves the colours as the camera made them; more makes them more vivid.", "%.2f",
     ),
     SliderSpec(
+        "picture_denoise", "Grain reduction", 0.0, 0.9, 0.05,
+        "Averages the grain of a dark room away in the parts of the picture that are not moving. A part that moves "
+        "is never smoothed, so nothing smears. 0 = off.", "%.2f",
+    ),
+    SliderSpec(
+        "picture_sharpen", "Sharpness (preview only)", 0.0, 1.5, 0.05,
+        "Makes edges in the picture shown here crisper. It changes only what you see in this page: detection and the "
+        "saved pictures are not affected. Above 1 it starts to look harsh. 0 = as captured.", "%.2f",
+    ),
+    SliderSpec(
         "activity_cooldown_s", "Same object saved again after (s)", 2.0, 120.0, 1.0,
         "A snapshot of the same object is not saved again within this time.", "%d",
     ),
@@ -765,7 +777,7 @@ SLIDER_GROUPS: dict[str, tuple[str, ...]] = {
         "look_away_s", "phone_confidence", "phone_confirm", "alert_cooldown_s",
     ),
     "recognition": ("object_confidence", "object_interval_s"),
-    "picture": ("picture_brightness", "picture_color"),
+    "picture": ("picture_brightness", "picture_color", "picture_denoise", "picture_sharpen"),
     "voice": ("assistant_cooldown_s", "speech_rate", "speech_volume"),
     "gallery": ("activity_cooldown_s",),
 }
