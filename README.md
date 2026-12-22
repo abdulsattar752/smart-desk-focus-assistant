@@ -1,5 +1,14 @@
 # Smart Desk Focus Assistant
 
+```text
+ ____   __  __     _     ____   _____     ____   _____  ____   _  __
+/ ___| |  \/  |   / \   |  _ \ |_   _|   |  _ \ | ____|/ ___| | |/ /
+\___ \ | |\/| |  / _ \  | |_) |  | |     | | | ||  _|  \___ \ | ' /
+ ___) || |  | | / ___ \ |  _ <   | |     | |_| || |___  ___) || . \
+|____/ |_|  |_|/_/   \_\|_| \_\  |_|     |____/ |_____||____/ |_|\_\
+FOCUS//ASSISTANT  ::  runs on this computer  ::  no cloud  ::  no uploads
+```
+
 *Prepared by **Abdul Sattar** · AI Full-Stack Engineer → Applied AI / LLM Engineer*
 
 A real-time computer-vision assistant that watches your webcam while you work and tells you — on screen and by voice — when your attention drifts: your face leaves the frame, your eyes stay closed, your head turns away, or a phone appears in view.
@@ -168,6 +177,7 @@ The dashboard is dressed as a terminal: near-black page, phosphor-green text, ne
 * **Animation is optional.** The **Animated effects** switch in the sidebar turns all motion off (the still look stays), and the page also stays still when your system's *reduce motion* setting is on. The caret blinks once a second and the title glitch lasts about 0.4 s once every 7 s; nothing else blinks.
 * **The camera picture is not touched by any effect.** The scan-lines are drawn over the page but the preview image sits above them; in a browser test with and without the scan-lines, the preview region was identical pixel for pixel.
 * **The video overlay wears the same palette.** The boxes, labels and hand skeletons use the theme's neon green, amber, orange, red, cyan and violet (a test keeps the two in step), and four viewfinder corner brackets on the picture take the colour of the current focus state (green focused, amber distracted, orange drowsy, red phone, grey no face).
+* **The terminal gets the same logo.** `python main.py` (and `--check`) print the ASCII banner above when they run in an interactive window, in green and cyan. It is plain ASCII, it is never printed into a pipe, a log file or a test capture, and `NO_COLOR=1` turns the colour off.
 * **Nothing is loaded from the internet.** The font is the one built into Streamlit, the falling-code texture is generated as an inline SVG, and the tab icon is a local file. (A `:material/...:` tab icon would be fetched from a Google server; this one is not.) In a headless-Edge check of the dashboard, the only requests were to `127.0.0.1`.
 * The ticker only states things that are true of the app (it runs locally, no cloud, the camera video is never recorded or sent anywhere, attention is estimated and not eye-gaze tracking); it is decoration around the page, not a detection result, and nothing animates over the camera picture.
 

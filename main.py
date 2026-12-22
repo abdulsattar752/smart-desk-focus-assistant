@@ -28,6 +28,7 @@ import cv2  # noqa: E402
 from src.core.pipeline import MonitoringPipeline  # noqa: E402
 from src.detection.face_tracking import FaceModelError  # noqa: E402
 from src.utils.camera import CameraError  # noqa: E402
+from src.utils.banner import print_banner  # noqa: E402
 from src.utils.config import ConfigError, Settings, load_settings  # noqa: E402
 from src.utils.logger import configure_logging  # noqa: E402
 
@@ -89,6 +90,7 @@ def run_check(settings: Settings, speak: bool) -> int:
     """Run the diagnostics and print a report.  Returns the process exit code."""
     from src.utils.diagnostics import exit_code, format_result, run_diagnostics
 
+    print_banner()  # only in an interactive terminal
     print("Smart Desk Focus Assistant - self check\n")
     results = run_diagnostics(settings, speak=speak, report=lambda r: print(format_result(r), flush=True))
     code = exit_code(results)
@@ -99,6 +101,7 @@ def run_check(settings: Settings, speak: bool) -> int:
 def run_live(settings: Settings) -> int:
     """Open the webcam window and monitor until the user quits."""
     pipeline = MonitoringPipeline(settings)
+    print_banner()  # only in an interactive terminal
     print("Loading models and opening the camera (the first run downloads ~18 MB of models)...", flush=True)
     try:
         for warning in pipeline.start():
