@@ -184,6 +184,13 @@ class TestPictureNote:
 
 
 class TestPictureControls:
+    def test_the_welcome_switch_maps_to_the_assistant_section(self) -> None:
+        assert CONTROL_FIELDS["assistant_welcome_enabled"] == ("assistant", "welcome_enabled")
+        assert controls_from_settings(Settings())["assistant_welcome_enabled"] is True
+        values = controls_from_settings(Settings())
+        values["assistant_welcome_enabled"] = False
+        assert settings_from_controls(Settings(), values).assistant.welcome_enabled is False
+
     def test_the_controls_map_to_the_picture_section(self) -> None:
         for key, field in [("picture_enabled", "enabled"), ("picture_white_balance", "white_balance"), ("picture_brightness", "brightness"), ("picture_color", "color")]:
             assert CONTROL_FIELDS[key] == ("picture", field)

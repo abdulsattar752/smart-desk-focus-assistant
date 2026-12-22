@@ -35,6 +35,7 @@ from src.core.recognition import RecognitionStatus, RecognizedObject
 from src.detection.hand_object import Association, rank
 from src.detection.object_catalog import with_article
 from src.utils.config import AssistantConfig
+from src.utils.greeting import greeting_word
 
 UNKNOWN_IN_HAND = "I can see an object in your hand, but I cannot identify it confidently."
 UNKNOWN_NEAR_HAND = "I can see an object near your hand, but I cannot identify it confidently."
@@ -79,6 +80,23 @@ def voice_test_sentence(name: str = "") -> str:
     name = name.strip()
     greeting = f"Hello {name}, this is" if name else "This is"
     return f"{greeting} a voice test. I will tell you what you hold, like this: you are holding a book."
+
+
+def welcome_sentence(name: str = "", hour: int = 12, *, names_objects: bool = True) -> str:
+    """What is said when monitoring starts: a time-of-day greeting with the name, then a short invitation.
+
+    Args:
+        name: Who to address ("Abdul Sattar"); empty means no name.
+        hour: The local hour (0-23), which decides "Good morning" / "Good afternoon" / "Good evening".
+        names_objects: Whether objects will be named.  The last sentence is only said when that is true, so the
+            welcome never promises something the app will not do.
+    """
+    name = name.strip()
+    greeting = f"{greeting_word(hour)}, {name}." if name else f"{greeting_word(hour)}."
+    sentence = f"{greeting} Welcome. Are you ready to focus?"
+    if names_objects:
+        sentence += " Hold something in your hand and I will tell you what it is."
+    return sentence
 
 
 def _level(obj: RecognizedObject) -> int:
@@ -141,6 +159,10 @@ class ObjectAnnouncer:
     def last_record(self) -> AnnouncementRecord | None:
         """The most recent announcement that was queued, or ``None``."""
         return self._last_record
+
+    def mark_greeted(self) -> None:
+        """The user was already welcomed this session, so the first object sentence skips "Hello <name>,"."""
+        self._greeted = True
 
     def update_config(self, config: AssistantConfig) -> None:
         """Apply new settings without forgetting what was announced."""

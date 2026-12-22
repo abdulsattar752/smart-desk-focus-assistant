@@ -297,7 +297,8 @@ class AssistantConfig:
     repeat_after_seconds: float = 0.0  # 0 = say it once per appearance; > 0 = repeat while it stays in view
     announce_unknown: bool = True  # say "I can see an object in your hand, but I cannot identify it" for unclear objects
     user_name: str = "Abdul Sattar"  # the assistant addresses you by this name; empty = no name
-    greet_first: bool = True  # the first announcement of a session starts with "Hello <name>,"
+    greet_first: bool = True  # the first announcement of a session starts with "Hello <name>," (unless it was welcomed already)
+    welcome_enabled: bool = True  # say a spoken welcome with your name each time monitoring starts
 
     def __post_init__(self) -> None:
         _require(len(self.user_name) <= 60, "ASSISTANT_USER_NAME must be at most 60 characters")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -335,7 +336,7 @@ def build_assistant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, virtual_sle
         .updated("face", draw_landmarks=False)
         .updated("hands", draw_landmarks=False)
         .updated("attention", calibration_seconds=0.0, pose_smoothing=1.0)
-        .updated("assistant", **{"user_name": "", **assistant})  # name-free sentences unless a test asks for one
+        .updated("assistant", **{"user_name": "", "welcome_enabled": False, **assistant})  # name-free sentences, no start-up welcome unless a test asks
     )
     camera, voice, face, recognition = FakeCamera(log), FakeVoice(log), FakeFace(log), FakeRecognition()
     clock = FakeClock()
@@ -354,6 +355,96 @@ def run_steps(pipeline: MonitoringPipeline, seconds: float, fps: int = 30) -> Fr
     for _ in range(round(seconds * fps)):
         result = pipeline.step()
     return result
+
+
+class TestSpokenWelcome:
+    """"Good afternoon, <name>. Welcome. ..." when monitoring starts, then objects are named as usual."""
+
+    WELCOME_14 = (
+        "Good afternoon, Abdul Sattar. Welcome. Are you ready to focus? "
+        "Hold something in your hand and I will tell you what it is."
+    )
+
+    def make(self, tmp_path, monkeypatch, virtual_sleep, hour: int = 14, **assistant):
+        pipeline, voice, recognition, *_ = build_assistant(
+            tmp_path, monkeypatch, virtual_sleep, **{"user_name": "Abdul Sattar", "welcome_enabled": True, **assistant}
+        )
+        pipeline._wall_clock = lambda: datetime(2026, 12, 22, hour, 5)
+        return pipeline, voice, recognition
+
+    def test_the_welcome_is_the_first_thing_said_and_is_said_once(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep)
+        run_steps(pipeline, 3.0)
+        assert voice.said == [self.WELCOME_14]
+
+    @pytest.mark.parametrize(("hour", "word"), [(8, "Good morning"), (14, "Good afternoon"), (19, "Good evening"), (23, "Hello")])
+    def test_it_follows_the_time_of_day(self, tmp_path, monkeypatch, virtual_sleep, hour: int, word: str) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep, hour=hour)
+        run_steps(pipeline, 1.0)
+        assert voice.said[0].startswith(f"{word}, Abdul Sattar. Welcome.")
+
+    def test_the_object_in_hand_is_named_right_after_without_a_second_hello(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition = self.make(tmp_path, monkeypatch, virtual_sleep)
+        recognition.status = held_status("book")
+        run_steps(pipeline, 3.0)
+        assert voice.said == [self.WELCOME_14, "Abdul Sattar, you are holding a book."]
+
+    def test_without_the_welcome_the_first_object_sentence_still_greets(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition = self.make(tmp_path, monkeypatch, virtual_sleep, welcome_enabled=False)
+        recognition.status = held_status("book")
+        run_steps(pipeline, 3.0)
+        assert voice.said == ["Hello Abdul Sattar, you are holding a book."]
+
+    def test_a_silent_voice_assistant_has_no_welcome(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep, voice_enabled=False)
+        run_steps(pipeline, 2.0)
+        assert voice.said == []
+
+    def test_a_busy_speech_engine_delays_the_welcome_instead_of_losing_it(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition = self.make(tmp_path, monkeypatch, virtual_sleep)
+        voice.say_ok = False
+        recognition.status = held_status("book")
+        run_steps(pipeline, 1.0)
+        assert voice.said == []
+        voice.say_ok = True
+        run_steps(pipeline, 2.0)
+        assert voice.said[0] == self.WELCOME_14 and voice.said[1] == "Abdul Sattar, you are holding a book."
+
+    def test_it_is_dropped_when_there_is_no_speech_engine(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, recognition = self.make(tmp_path, monkeypatch, virtual_sleep)
+        voice._available, voice.say_ok = False, False  # no engine: nothing can be said
+        recognition.status = held_status("book")
+        run_steps(pipeline, 2.0)
+        assert voice.said == []
+        voice._available, voice.say_ok = True, True  # the engine appears later: the start-up welcome is not replayed
+        run_steps(pipeline, 2.0)
+        assert not any("Welcome" in sentence for sentence in voice.said)
+
+    def test_switching_the_welcome_off_while_it_waits_cancels_it(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep)
+        voice.say_ok = False
+        run_steps(pipeline, 0.5)
+        pipeline.apply_settings(pipeline.settings.updated("assistant", welcome_enabled=False))
+        voice.say_ok = True
+        run_steps(pipeline, 2.0)
+        assert voice.said == []
+
+    def test_it_does_not_promise_to_name_objects_when_hands_are_off(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep)
+        pipeline.apply_settings(pipeline.settings.updated("hands", enabled=False))
+        run_steps(pipeline, 1.0)
+        assert voice.said == ["Good afternoon, Abdul Sattar. Welcome. Are you ready to focus?"]
+
+    def test_the_welcome_is_not_shown_as_the_last_object_announcement(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep)
+        result = run_steps(pipeline, 2.0)
+        assert voice.said == [self.WELCOME_14] and result.last_announcement is None
+
+    def test_a_voice_test_request_goes_before_the_welcome(self, tmp_path, monkeypatch, virtual_sleep) -> None:
+        pipeline, voice, _ = self.make(tmp_path, monkeypatch, virtual_sleep)
+        pipeline.request_voice_test()
+        run_steps(pipeline, 2.0)
+        assert voice.said[0].startswith("Hello Abdul Sattar, this is a voice test") and voice.said[1] == self.WELCOME_14
 
 
 class TestActivityCapture:

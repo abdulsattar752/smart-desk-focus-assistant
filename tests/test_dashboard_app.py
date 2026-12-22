@@ -96,6 +96,7 @@ class TestIdle:
                 "Object recognition",
                 "Open vocabulary (other objects)",
                 "Improve picture",
+                "Spoken welcome",
                 "Reduce a colour cast",
             ]
         )

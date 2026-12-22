@@ -15,11 +15,12 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable
 
 import numpy as np
 
-from src.alerts.announcer import AnnouncementRecord, ObjectAnnouncer, sentence_for, voice_test_sentence
+from src.alerts.announcer import AnnouncementRecord, ObjectAnnouncer, sentence_for, voice_test_sentence, welcome_sentence
 from src.alerts.voice_alert import AlertRecord, VoiceAlertManager
 from src.core.activity import ActivityRecord, ActivityRecorder
 from src.core.focus_engine import FocusEngine, FocusSnapshot, alert_for_state
@@ -70,6 +71,7 @@ class MonitoringPipeline:
         voice: Optional pre-built voice alert manager.
         picture: Optional pre-built picture enhancer.
         clock: Monotonic time source.
+        wall_clock: Local date and time (decides "Good morning" / "Good afternoon" / "Good evening" in the welcome).
     """
 
     def __init__(
@@ -84,9 +86,12 @@ class MonitoringPipeline:
         activity: ActivityRecorder | None = None,
         picture: PictureEnhancer | None = None,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         self._settings = settings
         self._clock = clock
+        self._wall_clock = wall_clock
+        self._welcome_pending = False
         self._camera = camera or Camera(settings.camera)
         self._engine = engine or FocusEngine(settings)
         self._session = session or SessionManager(settings.session)
@@ -141,6 +146,8 @@ class MonitoringPipeline:
         self._picture.reset()
         self._voice.reset()
         self._announcer.reset()
+        assistant = self._settings.assistant
+        self._welcome_pending = assistant.voice_enabled and assistant.welcome_enabled
         self._activity.reset()
         self._session.start(self._clock())
         self._voice.set_enabled(self._settings.alerts.enabled)
@@ -242,9 +249,29 @@ class MonitoringPipeline:
             if self._voice.say(voice_test_sentence(self._settings.assistant.user_name)) or not self._voice.available:
                 self._voice_test_pending = False
             return
+        if self._welcome_pending and self._welcome():
+            return  # the welcome goes first; objects are announced once it has been said
         announcement = self._announcer.propose(snapshot.recognition, now)
         if announcement is not None and self._voice.say(announcement.text):
             self._announcer.commit(announcement, now)
+
+    def _welcome(self) -> bool:
+        """Say the start-of-session welcome.  Returns True while the caller should wait (the speech engine is busy).
+
+        It is dropped, not retried, when the voice assistant or the welcome was switched off meanwhile or there is
+        no speech engine, and it is said at most once per session.
+        """
+        assistant = self._settings.assistant
+        if not (assistant.voice_enabled and assistant.welcome_enabled) or not self._voice.available:
+            self._welcome_pending = False
+            return False
+        hands, objects = self._settings.hands, self._settings.objects
+        text = welcome_sentence(assistant.user_name, self._wall_clock().hour, names_objects=hands.enabled and objects.enabled)
+        if not self._voice.say(text):
+            return True
+        self._welcome_pending = False
+        self._announcer.mark_greeted()  # the first object sentence must not say "Hello <name>" a second time
+        return False
 
     def _capture(self, frame: np.ndarray, snapshot: FocusSnapshot, now: float) -> None:
         """Save a gallery snapshot when a new object appears in the hand (a no-op when capture is off)."""

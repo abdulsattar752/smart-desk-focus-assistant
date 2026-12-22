@@ -25,6 +25,7 @@ from src.core.worker import STATUS_ERROR, STATUS_RUNNING, STATUS_STARTING
 from src.detection.hand_object import Association
 from src.detection.openvocab_client import STATE_DOWNLOADING, STATE_ERROR, STATE_LOADING, STATE_READY, STATE_STARTING
 from src.utils.config import Settings
+from src.utils.greeting import HELLO, greeting_word
 from src.utils.picture import PictureAdjustment
 
 # --------------------------------------------------------------------------- #
@@ -307,6 +308,13 @@ def author_credit() -> str:
     return f"Prepared by {AUTHOR_NAME} \u00b7 {AUTHOR_ROLE}"
 
 
+_GREETING_ICONS = {
+    "Good morning": ":material/wb_sunny:",
+    "Good afternoon": ":material/partly_cloudy_day:",
+    "Good evening": ":material/wb_twilight:",
+}
+
+
 @dataclass(frozen=True)
 class Greeting:
     """A time-of-day greeting: the words, a Material icon, and an optional gentle note."""
@@ -323,14 +331,10 @@ def time_greeting(now: datetime) -> Greeting:
     "Good morning" would both be wrong, so it is just "Hello", with a reminder to rest (this is a focus and
     tiredness app).
     """
-    hour = now.hour
-    if 5 <= hour < 12:
-        return Greeting("Good morning", ":material/wb_sunny:")
-    if 12 <= hour < 17:
-        return Greeting("Good afternoon", ":material/partly_cloudy_day:")
-    if 17 <= hour < 22:
-        return Greeting("Good evening", ":material/wb_twilight:")
-    return Greeting("Hello", ":material/bedtime:", "It is late. Take a break if your eyes feel tired.")
+    word = greeting_word(now.hour)
+    if word == HELLO:
+        return Greeting(word, ":material/bedtime:", "It is late. Take a break if your eyes feel tired.")
+    return Greeting(word, _GREETING_ICONS[word])
 
 
 def greeting_title(user_name: str, now: datetime) -> str:
@@ -662,6 +666,7 @@ CONTROL_FIELDS: dict[str, tuple[str, str]] = {
     "objects_enabled": ("objects", "enabled"),
     "openvocab_enabled": ("openvocab", "enabled"),
     "assistant_voice_enabled": ("assistant", "voice_enabled"),
+    "assistant_welcome_enabled": ("assistant", "welcome_enabled"),
     "user_name": ("assistant", "user_name"),
     "speech_rate": ("alerts", "speech_rate"),
     "speech_volume": ("alerts", "volume"),

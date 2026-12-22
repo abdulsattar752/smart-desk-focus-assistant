@@ -281,12 +281,15 @@ The assistant addresses you by name (`ASSISTANT_USER_NAME`, default "Abdul Satta
 
 | Situation | Sentence |
 | --- | --- |
-| First announcement of a session | "Hello Abdul Sattar, you are holding a mobile phone." |
+| Monitoring starts (the **spoken welcome**) | "Good afternoon, Abdul Sattar. Welcome. Are you ready to focus? Hold something in your hand and I will tell you what it is." ("Good morning" 05:00–11:59, "Good afternoon" 12:00–16:59, "Good evening" 17:00–21:59, otherwise "Hello"; the last sentence is left out when hand tracking or object recognition is off) |
+| First object announced, if there was no welcome | "Hello Abdul Sattar, you are holding a mobile phone." |
 | Sure name, in your hand | "Abdul Sattar, you are holding a bottle." |
 | Name is a guess | "Abdul Sattar, this appears to be a wallet." |
 | Close to the hand | "Abdul Sattar, I detected a cup near your hand." (a guess: "I think I see a cup near your hand.") |
 | Object seen, no hand near it | "Abdul Sattar, I detected a book." |
 | Nothing can be named | "Abdul Sattar, I can see an object in your hand, but I cannot identify it confidently." |
+
+The welcome is said once each time monitoring starts, before any object is named (so the first object sentence does not say "Hello" again). It is **spoken only: the app has no microphone input, so it cannot hear an answer** to "Are you ready to focus?". Switch it off with *Spoken welcome* in Voice Assistant or `ASSISTANT_WELCOME_ENABLED=false`; it is also skipped when the voice assistant is off or no speech engine exists.
 
 *Speech rate* (`ALERTS_SPEECH_RATE`, words per minute) and *volume* (`ALERTS_VOLUME`) are sliders in the Voice Assistant section; **Test voice** speaks a sample sentence with the current name and settings (it uses the running app's speech engine, or a temporary one if monitoring is stopped). Speaking never blocks the camera loop; the cool-down rules described above still apply.
 
@@ -336,6 +339,7 @@ Defaults live in [src/utils/config.py](src/utils/config.py) (every value is vali
 | `ASSISTANT_REPEAT_AFTER_SECONDS` | 0 | 0 = once per appearance; > 0 repeats while the object stays |
 | `ASSISTANT_ANNOUNCE_UNKNOWN` | true | say that an object cannot be identified |
 | `ASSISTANT_USER_NAME` | Abdul Sattar | the name the assistant uses (empty = none) |
+| `ASSISTANT_WELCOME_ENABLED` | true | a spoken "Good afternoon, <name>. Welcome. ..." each time monitoring starts |
 | `ALERTS_SPEECH_RATE` / `ALERTS_VOLUME` | 170 / 1.0 | words per minute / 0.0 – 1.0 |
 | `OBJECTS_SURE_CONFIDENCE` | 0.60 | a name below this is spoken as a guess ("this appears to be") |
 | `OPENVOCAB_ENABLED` | true | the open-vocabulary tier on/off (off = YOLO only; nothing is downloaded or started) |

@@ -15,11 +15,13 @@ from src.alerts.announcer import (
     Announcement,
     ObjectAnnouncer,
     sentence_for,
+    welcome_sentence,
 )
 from src.core.recognition import RecognitionStatus, RecognizedObject
 from src.detection.hand_object import Association
 from src.detection.object_catalog import UNKNOWN_LABEL
 from src.utils.config import AssistantConfig
+from src.utils.greeting import greeting_word
 
 H, N, X = Association.HELD, Association.NEAR, Association.NONE
 
@@ -325,6 +327,50 @@ class TestPersonalisation:
         h.hold(obj("book", H, 0.83), 1.0)
         record = h.announcer.last_record
         assert record is not None and record.confidence == pytest.approx(0.83) and not record.uncertain
+
+
+class TestWelcome:
+    @pytest.mark.parametrize(
+        ("hour", "word"),
+        [(5, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (16, "Good afternoon"), (17, "Good evening"), (21, "Good evening"), (22, "Hello"), (0, "Hello"), (4, "Hello")],
+    )
+    def test_the_greeting_word_follows_the_hour(self, hour: int, word: str) -> None:
+        assert greeting_word(hour) == word
+
+    def test_the_welcome_has_the_greeting_the_name_and_an_invitation(self) -> None:
+        assert welcome_sentence("Abdul Sattar", 14) == (
+            "Good afternoon, Abdul Sattar. Welcome. Are you ready to focus? "
+            "Hold something in your hand and I will tell you what it is."
+        )
+
+    def test_the_welcome_uses_the_time_of_day(self) -> None:
+        assert welcome_sentence("Abdul Sattar", 8).startswith("Good morning, Abdul Sattar.")
+        assert welcome_sentence("Abdul Sattar", 19).startswith("Good evening, Abdul Sattar.")
+        assert welcome_sentence("Abdul Sattar", 23).startswith("Hello, Abdul Sattar.")
+
+    def test_without_a_name_there_is_no_stray_comma(self) -> None:
+        assert welcome_sentence("", 9).startswith("Good morning. Welcome.")
+        assert welcome_sentence("   ", 9).startswith("Good morning. Welcome.")
+
+    def test_it_does_not_promise_object_naming_when_that_is_off(self) -> None:
+        text = welcome_sentence("Abdul Sattar", 14, names_objects=False)
+        assert "Hold something" not in text and text.endswith("Are you ready to focus?")
+
+    def test_being_welcomed_removes_the_hello_from_the_first_object_sentence(self) -> None:
+        plain = Harness(user_name="Abdul Sattar")
+        plain.frame(obj("book"))
+        assert plain.texts == ["Hello Abdul Sattar, you are holding a book."]
+        welcomed = Harness(user_name="Abdul Sattar")
+        welcomed.announcer.mark_greeted()
+        welcomed.frame(obj("book"))
+        assert welcomed.texts == ["Abdul Sattar, you are holding a book."]
+
+    def test_a_reset_forgets_the_welcome(self) -> None:
+        harness = Harness(user_name="Abdul Sattar")
+        harness.announcer.mark_greeted()
+        harness.announcer.reset()
+        harness.frame(obj("book"))
+        assert harness.texts[0].startswith("Hello Abdul Sattar,")
 
 
 class TestDefaultConfig:

@@ -610,6 +610,12 @@ def render_voice_controls(worker: VisionWorker, settings: Settings) -> None:
             help="Speaks what it recognises, e.g. \u201cYou are holding a book.\u201d Separate from the focus "
             "reminders below.",
         )
+        st.toggle(
+            "Spoken welcome",
+            key="assistant_welcome_enabled",
+            help="Says \u201cGood afternoon, <your name>. Welcome. Are you ready to focus?\u201d each time monitoring "
+            "starts, then names what you hold. It only speaks; it cannot hear answers. Takes effect at the next start.",
+        )
         st.toggle("Voice alerts", key="voice_enabled", help="Speak short focus reminders (offline text-to-speech).")
         st.text_input(
             "Your name",
