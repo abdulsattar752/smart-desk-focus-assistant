@@ -317,6 +317,53 @@ class AssistantConfig:
         _require(self.repeat_after_seconds >= 0.0, "ASSISTANT_REPEAT_AFTER_SECONDS must be >= 0")
 
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+@dataclass(frozen=True)
+class ChatConfig:
+    """Talk to the assistant: ask by voice (or by typing) and it answers aloud.  Everything stays on this computer.
+
+    * **Listening** uses the microphone only while you press *Ask by voice*, keeps the sound in memory and never
+      saves it.  The speech is turned into text on this computer by a Whisper model (downloaded once).
+    * **Answering**: questions about your focus, your session and what you are holding are answered from the live
+      numbers.  Other questions go to a local AI model (Ollama) *if it is running*; the address must be this computer.
+    """
+
+    enabled: bool = True  # show the "Talk to the assistant" section (nothing listens until you press the button)
+    speak_replies: bool = True  # say the answer aloud as well as showing it
+    llm_enabled: bool = True  # open questions go to the local AI model when it is running (otherwise only the built-in answers)
+    llm_url: str = "http://127.0.0.1:11434"  # Ollama's address; must be this computer
+    llm_model: str = "llama3.2"
+    llm_timeout_seconds: float = 90.0  # a slow computer needs a while for the first answer
+    llm_max_words: int = 40  # spoken answers are kept short
+    whisper_model: str = "openai/whisper-base.en"  # speech to text; "openai/whisper-tiny.en" is about 2x faster and a little less accurate
+    whisper_auto_download: bool = True  # fetch the speech model once (about 280 MB) the first time you press Ask by voice
+    whisper_dir: str = "models/huggingface"
+    mic_index: int = -1  # -1 = the system default microphone
+    wait_for_speech_seconds: float = 6.0  # give up if nothing is said within this time
+    max_speech_seconds: float = 12.0  # stop listening after this long
+    end_of_speech_seconds: float = 1.0  # a pause this long means you finished
+
+    def __post_init__(self) -> None:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(self.llm_url)
+        _require(parsed.scheme in ("http", "https") and parsed.hostname is not None, "CHAT_LLM_URL must be a web address such as http://127.0.0.1:11434")
+        _require(
+            parsed.hostname in LOOPBACK_HOSTS,
+            "CHAT_LLM_URL must point to this computer (127.0.0.1 or localhost): your questions are never sent to another computer",
+        )
+        _require(bool(self.llm_model.strip()), "CHAT_LLM_MODEL must not be empty")
+        _require(bool(self.whisper_model.strip()), "CHAT_WHISPER_MODEL must not be empty")
+        _require(1.0 <= self.llm_timeout_seconds <= 600.0, "CHAT_LLM_TIMEOUT_SECONDS must be within 1..600")
+        _require(10 <= self.llm_max_words <= 120, "CHAT_LLM_MAX_WORDS must be within 10..120")
+        _require(self.mic_index >= -1, "CHAT_MIC_INDEX must be -1 (default microphone) or a device number")
+        _require(1.0 <= self.wait_for_speech_seconds <= 30.0, "CHAT_WAIT_FOR_SPEECH_SECONDS must be within 1..30")
+        _require(2.0 <= self.max_speech_seconds <= 28.0, "CHAT_MAX_SPEECH_SECONDS must be within 2..28 (the speech model reads at most 30 s)")
+        _require(0.3 <= self.end_of_speech_seconds <= 3.0, "CHAT_END_OF_SPEECH_SECONDS must be within 0.3..3")
+
+
 @dataclass(frozen=True)
 class ActivityConfig:
     """The detection gallery: a snapshot is saved when a new object appears in your hand.
@@ -387,6 +434,7 @@ class Settings:
     objects: ObjectsConfig = field(default_factory=ObjectsConfig)
     openvocab: OpenVocabConfig = field(default_factory=OpenVocabConfig)
     assistant: AssistantConfig = field(default_factory=AssistantConfig)
+    chat: ChatConfig = field(default_factory=ChatConfig)
     activity: ActivityConfig = field(default_factory=ActivityConfig)
     alerts: AlertConfig = field(default_factory=AlertConfig)
     session: SessionConfig = field(default_factory=SessionConfig)
@@ -475,21 +523,8 @@ def load_settings(
         source.update(parse_env_file(env_file))
     source.update(os.environ if environ is None else environ)
 
-    sections = {
-        "camera": CameraConfig,
-        "picture": PictureConfig,
-        "face": FaceConfig,
-        "eyes": EyeConfig,
-        "attention": AttentionConfig,
-        "phone": PhoneConfig,
-        "hands": HandsConfig,
-        "objects": ObjectsConfig,
-        "openvocab": OpenVocabConfig,
-        "assistant": AssistantConfig,
-        "activity": ActivityConfig,
-        "alerts": AlertConfig,
-        "session": SessionConfig,
-    }
+    # Taken from Settings itself, so a section that is added there can never be forgotten here.
+    sections = {f.name: f.default_factory for f in fields(Settings)}
     settings = Settings(**{name: _build_section(cls, name, source) for name, cls in sections.items()})
     logger.debug("Loaded settings: %s", settings)
     return settings

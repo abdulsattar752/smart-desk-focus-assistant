@@ -234,3 +234,22 @@ def test_open_vocabulary_recognition_is_on_by_default_and_every_value_can_be_ove
 
 def test_an_empty_name_means_no_name() -> None:
     assert Settings().updated("assistant", user_name="").assistant.user_name == ""
+
+
+def test_every_section_of_the_settings_is_read_from_the_environment() -> None:
+    """A section added to ``Settings`` must be read from ``.env`` / the environment too (one was once forgotten).
+
+    A deliberately invalid value for one number or switch of each section is rejected only if the section is read.
+    """
+    from dataclasses import fields
+
+    from src.utils.config import ConfigError, Settings, load_settings
+
+    defaults = Settings()
+    for section in fields(defaults):
+        current = getattr(defaults, section.name)
+        typed = [f for f in fields(current) if isinstance(getattr(current, f.name), (bool, int, float))]
+        assert typed, f"section {section.name!r} has no number or switch to check with"
+        key = f"{section.name}_{typed[0].name}".upper()
+        with pytest.raises(ConfigError, match=key):
+            load_settings(env_file=None, environ={key: "not-a-valid-value"})
