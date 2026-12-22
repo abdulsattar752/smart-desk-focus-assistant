@@ -53,16 +53,22 @@ import streamlit as st  # noqa: E402
 
 from app.components.screen_recorder import screen_recorder  # noqa: E402
 from app.view_models import (  # noqa: E402
+    AUTHOR_NAME,
+    AUTHOR_ROLE,
     SECTIONS,
     STATE_STYLES,
     ai_status_items,
     announcement_line,
+    author_credit,
     build_recognition_tiles,
     build_status_tiles,
     controls_from_settings,
+    date_line,
     detection_activity_line,
     distraction_breakdown,
     format_duration,
+    greeting_title,
+    hero_chips,
     history_rows,
     last_capture_line,
     recent_event_lines,
@@ -73,7 +79,7 @@ from app.view_models import (  # noqa: E402
     sliders_for,
     storage_summary,
     time_by_state_rows,
-    welcome_message,
+    time_greeting,
 )
 from src.alerts.announcer import voice_test_sentence  # noqa: E402
 from src.alerts.voice_alert import speak_test  # noqa: E402
@@ -138,6 +144,11 @@ def get_worker() -> VisionWorker:
 def get_runtime_flags() -> dict[str, bool]:
     """Per-server-process flags (shared by every browser session and rerun)."""
     return {"auto_started": False}
+
+
+def get_now() -> datetime:
+    """The local time used for the greeting (a function so tests can fix it)."""
+    return datetime.now()
 
 
 def get_store(settings: Settings) -> ActivityStore:
@@ -243,18 +254,20 @@ def render_sidebar(worker: VisionWorker, base: Settings, status: str) -> None:
         )
 
         st.markdown("### :material/list: Sections")
-        st.markdown("\n".join(f"{number}. [{section.title}](#{section.anchor})" for number, section in enumerate(SECTIONS, 1)))
+        st.markdown("\n".join(f"- {section.icon} [{section.title}](#{section.anchor})" for section in SECTIONS))
 
-        st.caption(
-            ":material/lock: Everything runs on this computer. The camera video is never recorded or uploaded. "
-            "Only numeric session summaries are written to `logs/sessions.jsonl`, and detection snapshots "
-            "(if switched on) stay in the local `activity/` folder."
-        )
-        if base.camera.auto_start:
+        with st.expander("Privacy", icon=":material/lock:"):
             st.caption(
-                ":material/videocam: The camera switches on automatically when the page first opens. "
-                "Set `CAMERA_AUTO_START=false` in `.env` to start it only with the button."
+                "Everything runs on this computer. The camera video is never recorded or uploaded. "
+                "Only numeric session summaries are written to `logs/sessions.jsonl`, and detection snapshots "
+                "(if switched on) stay in the local `activity/` folder."
             )
+            if base.camera.auto_start:
+                st.caption(
+                    "The camera switches on automatically when the page first opens. "
+                    "Set `CAMERA_AUTO_START=false` in `.env` to start it only with the button."
+                )
+        st.caption(f":material/badge: {author_credit()}")
 
 
 def rerun_if_status_changed(status: str) -> None:
@@ -273,11 +286,41 @@ def section_header(index: int) -> None:
     """The numbered header of one of the eight sections (it carries the anchor the sidebar links to)."""
     section = SECTIONS[index]
     st.header(f"{section.icon} {section.title}", anchor=section.anchor)
+    if section.blurb:
+        st.caption(section.blurb)
+
+
+# --------------------------------------------------------------------------- #
+# Page header: greeting, state chips and the author credit
+# --------------------------------------------------------------------------- #
+def render_hero(settings: Settings, status: str, now: datetime) -> None:
+    """A time-of-day greeting, the welcome, what is on right now, and who prepared the app."""
+    greeting = time_greeting(now)
+    with st.container(border=True):
+        left, right = st.columns([3, 2], gap="large", vertical_alignment="center")
+        with left:
+            st.caption(f"{greeting.icon} Welcome \u00b7 {date_line(now)}")
+            st.markdown(f"## :green[{greeting_title(settings.assistant.user_name, now)}]")
+            st.write("Real-time focus monitoring with your webcam. Everything runs on this computer: no cloud, no uploads.")
+            if greeting.note:
+                st.caption(f":material/self_improvement: {greeting.note}")
+            st.markdown(" ".join(chip.markdown for chip in hero_chips(status, settings)))
+        with right, st.container(border=True):
+            st.caption(":material/badge: Prepared by")
+            st.markdown(f"#### {AUTHOR_NAME}")
+            st.caption(AUTHOR_ROLE)
 
 
 # --------------------------------------------------------------------------- #
 # Section 1: Live AI Vision
 # --------------------------------------------------------------------------- #
+IDLE_STEPS: tuple[tuple[str, str, str], ...] = (
+    (":material/play_circle:", "1. Start monitoring", "Press the button in the sidebar. The models load in about 10-15 seconds."),
+    (":material/center_focus_weak:", "2. Look at the screen", "For about 3 seconds, so the app learns how you sit."),
+    (":material/front_hand:", "3. Hold an object", "Hold something in your hand to see it named, spoken and saved."),
+)
+
+
 def render_idle() -> None:
     with st.container(border=True):
         st.markdown("### :material/videocam_off: Camera is off")
@@ -285,6 +328,11 @@ def render_idle() -> None:
             "Press **Start monitoring** in the sidebar. The first start loads the models and opens the "
             "webcam, which can take 10-15 seconds."
         )
+        steps = st.grid(3, gap="small", border=True)
+        for icon, title, text in IDLE_STEPS:
+            with steps.cell():
+                st.markdown(f"**{icon} {title}**")
+                st.caption(text)
         st.caption(ATTENTION_CAVEAT)
         st.caption("**Hand & Object Recognition** appears below as soon as the camera is on.")
 
@@ -819,7 +867,7 @@ def gallery_view(settings: Settings) -> None:
     for start in range(0, min(limit, count), GALLERY_COLUMNS):
         columns = st.columns(GALLERY_COLUMNS)
         for column, record in zip(columns, records[start : min(start + GALLERY_COLUMNS, limit)]):
-            with column, st.container(border=True):
+            with column, st.container(border=True, height="stretch"):
                 data = store.image_bytes(record)
                 if data is None:
                     st.caption("The picture file was removed.")
@@ -932,6 +980,7 @@ def render_footer() -> None:
   detectors. Treat the result as a helpful estimate, not a measurement.
 """
         )
+    st.caption(f":material/badge: {author_credit()}")
 
 
 # --------------------------------------------------------------------------- #
@@ -967,8 +1016,7 @@ def main() -> None:
     render_sidebar(worker, base, status)
 
     st.title(APP_TITLE, icon=":material/center_focus_strong:", anchor=False)
-    st.markdown(f"### :green[{welcome_message(settings.assistant.user_name)}]")
-    st.caption("Real-time focus monitoring with your webcam. Everything runs locally: no cloud, no uploads.")
+    render_hero(settings, status, get_now())
 
     section_header(0)  # Live AI Vision
     st.fragment(vision_view, run_every=refresh_interval(status, LIVE_REFRESH_S))(settings)

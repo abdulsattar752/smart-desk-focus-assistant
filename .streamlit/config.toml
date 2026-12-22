@@ -20,6 +20,9 @@ paddingTop = "2.5rem"
 paddingBottom = "2rem"
 metricValueFontSize = "2rem"
 metricValueFontWeight = 650
+# A calmer heading scale: the page title, then the eight section headings (h2), then sub-headings.
+headingFontSizes = ["2.4rem", "1.7rem", "1.3rem", "1.1rem", "1rem", "0.9rem"]
+headingFontWeights = [750, 700, 650, 600, 600, 600]
 # Order matches the "time in each state" chart:
 # focused, distracted, drowsy, phone detected, no face.
 chartCategoricalColors = ["#39ff88", "#ffb02e", "#ff7a3d", "#ff5c6c", "#9aa4a0"]

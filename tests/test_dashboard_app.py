@@ -78,6 +78,11 @@ class TestIdle:
         assert at.button(key="recalibrate_btn").disabled
         assert worker.started_with == [], "rendering the page must never start the camera"
 
+    def test_the_idle_screen_shows_three_getting_started_steps(self) -> None:
+        text = markdown_text(run_app())
+        for step in ("1. Start monitoring", "2. Look at the screen", "3. Hold an object"):
+            assert step in text
+
     def test_has_the_required_controls(self) -> None:
         at = run_app()
         assert sorted(t.label for t in at.toggle) == sorted(

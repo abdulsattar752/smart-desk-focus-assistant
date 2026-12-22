@@ -2,28 +2,40 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from app.view_models import (
+    AUTHOR_NAME,
+    AUTHOR_ROLE,
     CONTROL_FIELDS,
+    SECTIONS,
     SLIDERS,
     STATE_ORDER,
     STATE_STYLES,
     announcement_line,
     build_recognition_tiles,
     build_status_tiles,
+    author_credit,
     controls_from_settings,
+    date_line,
     distraction_breakdown,
     event_line,
     format_duration,
+    greeting_title,
+    hero_chips,
     recent_event_lines,
+    record_caption,
     settings_from_controls,
     time_by_state_rows,
+    time_greeting,
 )
 from src.alerts.announcer import AnnouncementRecord
 from src.core.focus_engine import FocusState
 from src.core.recognition import HandsStatus, RecognitionStatus, RecognizedObject
 from src.core.session_manager import SessionEvent, SessionStats
+from src.core.worker import STATUS_ERROR, STATUS_IDLE, STATUS_RUNNING, STATUS_STARTING
 from src.detection.attention import AttentionState, AttentionStatus
 from src.detection.eye_tracking import EyeStatus
 from src.detection.hand_object import Association
@@ -32,6 +44,141 @@ from src.detection.phone_detection import PhoneBox, PhoneStatus
 from src.utils.config import ConfigError, Settings
 from tests.dashboard_fakes import make_snapshot, make_stats
 from tests.helpers import make_hand
+
+
+def at_hour(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 12, 22, hour, minute)
+
+
+class TestTimeGreeting:
+    @pytest.mark.parametrize(
+        ("hour", "minute", "expected"),
+        [
+            (5, 0, "Good morning"),
+            (11, 59, "Good morning"),
+            (12, 0, "Good afternoon"),
+            (16, 59, "Good afternoon"),
+            (17, 0, "Good evening"),
+            (21, 59, "Good evening"),
+            (22, 0, "Hello"),
+            (0, 0, "Hello"),
+            (4, 59, "Hello"),
+        ],
+    )
+    def test_the_words_follow_the_hour(self, hour: int, minute: int, expected: str) -> None:
+        assert time_greeting(at_hour(hour, minute)).text == expected
+
+    def test_every_hour_of_the_day_has_a_greeting_with_an_icon(self) -> None:
+        for hour in range(24):
+            greeting = time_greeting(at_hour(hour))
+            assert greeting.text and greeting.icon.startswith(":material/") and greeting.icon.endswith(":")
+
+    def test_only_the_late_night_greeting_carries_a_rest_reminder(self) -> None:
+        notes = {hour: time_greeting(at_hour(hour)).note for hour in range(24)}
+        assert all(notes[hour] == "" for hour in range(5, 22))
+        assert all("break" in notes[hour] for hour in (22, 23, 0, 1, 2, 3, 4))
+
+    def test_the_title_has_the_name(self) -> None:
+        assert greeting_title("Abdul Sattar", at_hour(9)) == "Good morning, Abdul Sattar"
+        assert greeting_title("Abdul Sattar", at_hour(14)) == "Good afternoon, Abdul Sattar"
+        assert greeting_title("Abdul Sattar", at_hour(19)) == "Good evening, Abdul Sattar"
+
+    def test_a_blank_name_gives_just_the_greeting(self) -> None:
+        assert greeting_title("", at_hour(9)) == "Good morning"
+        assert greeting_title("   ", at_hour(9)) == "Good morning"
+
+    def test_the_name_is_trimmed(self) -> None:
+        assert greeting_title("  Sam Lee ", at_hour(9)) == "Good morning, Sam Lee"
+
+
+class TestDateLine:
+    def test_weekday_day_month_year_and_time(self) -> None:
+        assert date_line(datetime(2026, 12, 22, 16, 25)) == "Tuesday, 22 December 2026 \u00b7 16:25"
+
+    def test_the_day_is_not_zero_padded(self) -> None:
+        assert date_line(datetime(2026, 1, 5, 7, 3)) == "Monday, 5 January 2026 \u00b7 07:03"
+
+
+class TestAuthorCredit:
+    def test_names_the_author_and_the_role_in_one_line(self) -> None:
+        credit = author_credit()
+        assert credit == "Prepared by Abdul Sattar \u00b7 AI Full-Stack Engineer \u2192 Applied AI / LLM Engineer"
+        assert "\n" not in credit
+
+    def test_the_constants_match(self) -> None:
+        assert AUTHOR_NAME == "Abdul Sattar"
+        assert AUTHOR_ROLE == "AI Full-Stack Engineer \u2192 Applied AI / LLM Engineer"
+
+
+class TestSectionBlurbs:
+    def test_blurbs_are_single_sentences_without_markdown(self) -> None:
+        for section in SECTIONS:
+            assert "\n" not in section.blurb
+            assert not any(mark in section.blurb for mark in ("*", "`", "["))
+
+    def test_the_recorder_and_gallery_explain_themselves_so_they_have_no_blurb(self) -> None:
+        by_anchor = {s.anchor: s for s in SECTIONS}
+        assert by_anchor["screen-recording"].blurb == "" and by_anchor["captured-images-gallery"].blurb == ""
+        assert all(s.blurb for s in SECTIONS if s.anchor not in ("screen-recording", "captured-images-gallery"))
+
+
+class TestHeroChips:
+    def settings(self, **environ: str) -> Settings:
+        from tests.dashboard_fakes import base_settings
+
+        return base_settings(**environ)
+
+    @pytest.mark.parametrize(
+        ("status", "text", "color"),
+        [
+            (STATUS_RUNNING, "Camera on", "green"),
+            (STATUS_STARTING, "Camera starting", "orange"),
+            (STATUS_ERROR, "Camera problem", "red"),
+            (STATUS_IDLE, "Camera off", "gray"),
+        ],
+    )
+    def test_the_first_chip_is_the_camera_state(self, status: str, text: str, color: str) -> None:
+        chip = hero_chips(status, self.settings())[0]
+        assert text in chip.text and chip.color == color
+
+    def test_the_privacy_chip_is_always_there(self) -> None:
+        for status in (STATUS_IDLE, STATUS_RUNNING):
+            assert any("Runs on this computer" in chip.text for chip in hero_chips(status, self.settings()))
+
+    def test_picture_saving_and_voice_chips_follow_the_settings(self) -> None:
+        on = " | ".join(c.text for c in hero_chips(STATUS_IDLE, self.settings(ACTIVITY_ENABLED="true", ASSISTANT_VOICE_ENABLED="true")))
+        off = " | ".join(c.text for c in hero_chips(STATUS_IDLE, self.settings(ACTIVITY_ENABLED="false", ASSISTANT_VOICE_ENABLED="false")))
+        assert "Picture saving on" in on and "Voice on" in on
+        assert "Picture saving off" in off and "Voice off" in off
+
+    def test_every_chip_is_a_streamlit_badge(self) -> None:
+        for chip in hero_chips(STATUS_RUNNING, self.settings()):
+            assert chip.markdown.startswith(":") and chip.markdown.endswith("]") and "-badge[" in chip.markdown
+
+
+class TestRecordCaption:
+    def record(self, **kwargs):
+        from src.core.activity import ActivityRecord
+
+        fields = dict(
+            id="r1", captured_at="2026-12-22T15:30:12", label="mobile phone", confidence=0.87, association="held",
+            in_hand=True, status="confirmed", source="yolo", sentence="", image="r1.jpg",
+        )
+        fields.update(kwargs)
+        return ActivityRecord(**fields)
+
+    def test_short_separate_lines_so_cards_keep_the_same_height(self) -> None:
+        lines = record_caption(self.record()).split("\n\n")
+        assert len(lines) == 4
+        assert lines[0].startswith("**") and "87%" in lines[0]
+        assert "2026-12-22 15:30:12" in lines[1]
+        assert "-badge[" in lines[2]
+        assert max(len(line) for line in lines) < 60
+
+    def test_a_guess_gets_a_different_badge_colour_from_a_confirmed_name(self) -> None:
+        confirmed = record_caption(self.record(status="confirmed"))
+        guess = record_caption(self.record(status="uncertain"))
+        assert confirmed.split("\n\n")[2] != guess.split("\n\n")[2]
 
 
 class TestFormatDuration:

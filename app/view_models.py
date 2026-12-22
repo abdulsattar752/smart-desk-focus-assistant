@@ -14,12 +14,14 @@ status is also written out as text, so meaning never depends on colour alone.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Mapping
 
 from src.alerts.announcer import AnnouncementRecord
 from src.core.activity import ActivityRecord
 from src.core.focus_engine import FocusSnapshot, FocusState
 from src.core.session_manager import SessionEvent, SessionStats
+from src.core.worker import STATUS_ERROR, STATUS_RUNNING, STATUS_STARTING
 from src.detection.hand_object import Association
 from src.detection.openvocab_client import STATE_DOWNLOADING, STATE_ERROR, STATE_LOADING, STATE_READY, STATE_STARTING
 from src.utils.config import Settings
@@ -34,17 +36,18 @@ class Section:
     anchor: str
     title: str
     icon: str
+    blurb: str = ""  # one line under the heading; empty when the section explains itself
 
 
 SECTIONS: tuple[Section, ...] = (
-    Section("live-ai-vision", "Live AI Vision", ":material/videocam:"),
-    Section("hand-and-object-recognition", "Hand & Object Recognition", ":material/back_hand:"),
-    Section("focus-monitoring", "Focus Monitoring", ":material/center_focus_strong:"),
-    Section("voice-assistant", "Voice Assistant", ":material/record_voice_over:"),
+    Section("live-ai-vision", "Live AI Vision", ":material/videocam:", "What the camera sees right now, with your hands, objects and the state of each AI model."),
+    Section("hand-and-object-recognition", "Hand & Object Recognition", ":material/back_hand:", "Which object is in your hand, how sure the app is, and what it will say."),
+    Section("focus-monitoring", "Focus Monitoring", ":material/center_focus_strong:", "Face, eyes and head direction, plus the focus score of this session."),
+    Section("voice-assistant", "Voice Assistant", ":material/record_voice_over:", "The spoken voice: who it addresses, how fast it speaks, and a test button."),
     Section("screen-recording", "Screen Recording", ":material/screen_record:"),
-    Section("detection-history", "Detection History", ":material/history:"),
+    Section("detection-history", "Detection History", ":material/history:", "Every object the app saved a picture of, newest first."),
     Section("captured-images-gallery", "Captured Images Gallery", ":material/photo_library:"),
-    Section("settings", "Settings", ":material/settings:"),
+    Section("settings", "Settings", ":material/settings:", "Switches and thresholds. Changes apply straight away."),
 )
 
 
@@ -294,10 +297,66 @@ def announcement_line(record: AnnouncementRecord | None, settings: Settings, voi
 # --------------------------------------------------------------------------- #
 # Welcome, recognition status badges, AI status, detection activity
 # --------------------------------------------------------------------------- #
-def welcome_message(user_name: str) -> str:
-    """``"Welcome, Abdul Sattar"`` (just ``"Welcome"`` when no name is configured)."""
+AUTHOR_NAME = "Abdul Sattar"
+AUTHOR_ROLE = "AI Full-Stack Engineer \u2192 Applied AI / LLM Engineer"
+
+
+def author_credit() -> str:
+    """``"Prepared by Abdul Sattar - AI Full-Stack Engineer -> Applied AI / LLM Engineer"`` (one line)."""
+    return f"Prepared by {AUTHOR_NAME} \u00b7 {AUTHOR_ROLE}"
+
+
+@dataclass(frozen=True)
+class Greeting:
+    """A time-of-day greeting: the words, a Material icon, and an optional gentle note."""
+
+    text: str
+    icon: str
+    note: str = ""
+
+
+def time_greeting(now: datetime) -> Greeting:
+    """``Good morning`` / ``Good afternoon`` / ``Good evening`` by the local hour; a plain ``Hello`` at night.
+
+    05:00-11:59 morning, 12:00-16:59 afternoon, 17:00-21:59 evening.  From 22:00 to 04:59 "Good evening" or
+    "Good morning" would both be wrong, so it is just "Hello", with a reminder to rest (this is a focus and
+    tiredness app).
+    """
+    hour = now.hour
+    if 5 <= hour < 12:
+        return Greeting("Good morning", ":material/wb_sunny:")
+    if 12 <= hour < 17:
+        return Greeting("Good afternoon", ":material/partly_cloudy_day:")
+    if 17 <= hour < 22:
+        return Greeting("Good evening", ":material/wb_twilight:")
+    return Greeting("Hello", ":material/bedtime:", "It is late. Take a break if your eyes feel tired.")
+
+
+def greeting_title(user_name: str, now: datetime) -> str:
+    """``"Good afternoon, Abdul Sattar"`` (just ``"Good afternoon"`` when no name is configured)."""
+    text = time_greeting(now).text
     name = user_name.strip()
-    return f"Welcome, {name}" if name else "Welcome"
+    return f"{text}, {name}" if name else text
+
+
+def date_line(now: datetime) -> str:
+    """``"Monday, 22 December 2026 \u00b7 16:25"`` (no zero-padded day)."""
+    return f"{now:%A}, {now.day} {now:%B %Y} \u00b7 {now:%H:%M}"
+
+
+def hero_chips(status: str, settings: Settings) -> tuple[Badge, ...]:
+    """At-a-glance state chips for the page header: camera, privacy, picture saving and voice."""
+    if status == STATUS_RUNNING:
+        camera = Badge(":material/videocam: Camera on", "green")
+    elif status == STATUS_STARTING:
+        camera = Badge(":material/hourglass_top: Camera starting", "orange")
+    elif status == STATUS_ERROR:
+        camera = Badge(":material/error: Camera problem", "red")
+    else:
+        camera = Badge(":material/videocam_off: Camera off", "gray")
+    saving = Badge(":material/photo_camera: Picture saving on", "blue") if settings.activity.enabled else Badge(":material/photo_camera: Picture saving off", "gray")
+    voice = Badge(":material/volume_up: Voice on", "green") if settings.assistant.voice_enabled else Badge(":material/volume_off: Voice off", "gray")
+    return (camera, Badge(":material/lock: Runs on this computer", "green"), saving, voice)
 
 
 @dataclass(frozen=True)
@@ -480,11 +539,16 @@ def record_hand_text(record: ActivityRecord) -> str:
 
 
 def record_caption(record: ActivityRecord) -> str:
-    """The text under a gallery picture: name, time, confidence and status."""
+    """The text under a gallery picture: name and confidence, time, a status badge and the hand link.
+
+    Four short lines instead of one long one, so no line wraps and every card in a row has the same height.
+    """
+    color = STATUS_COLORS.get(record.status, "gray")
     return (
         f"**{record_title(record)}** \u00b7 {record.confidence:.0%}\n\n"
-        f"{record.date_text} {record.time_text} \u00b7 :{STATUS_COLORS.get(record.status, 'gray')}[{record_status_text(record)}]"
-        f" \u00b7 {record_hand_text(record)}"
+        f":gray[{record.date_text} {record.time_text}]\n\n"
+        f":{color}-badge[{record_status_text(record)}]\n\n"
+        f"{record_hand_text(record)}"
     )
 
 

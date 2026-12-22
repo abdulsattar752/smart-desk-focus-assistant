@@ -1,5 +1,7 @@
 # Smart Desk Focus Assistant
 
+*Prepared by **Abdul Sattar** · AI Full-Stack Engineer → Applied AI / LLM Engineer*
+
 A real-time computer-vision assistant that watches your webcam while you work and tells you — on screen and by voice — when your attention drifts: your face leaves the frame, your eyes stay closed, your head turns away, or a phone appears in view.
 
 New: **AI Hand Object Recognition & Voice Assistant.** It tracks your hands, names everyday objects in the camera view (phone, bottle, book, cup, laptop, …), works out whether you are *holding* one, and says so ("You are holding a book.") — without nagging. See [Hand & object recognition](#hand--object-recognition--voice-assistant).
@@ -142,7 +144,7 @@ Run it **from the project folder** (so the theme in `.streamlit/config.toml` is 
 3. Watch the status banner, tiles, the **Live Hand & Object Recognition** section and the session statistics. Tune thresholds under **Detection thresholds**.
 4. Press **Stop monitoring** to release the camera. After a manual Stop, reloading the page or opening a second tab does **not** switch the camera back on (auto-start happens once per server run). If you simply close the tab, monitoring stops itself after 3 minutes without a browser; Stop is immediate.
 
-The page opens with **"Welcome, Abdul Sattar"** (the name comes from `ASSISTANT_USER_NAME` or the *Your name* field in Voice Assistant) and has **eight sections**; the sidebar links jump to each:
+The page opens with a header that greets you for the time of day by name — **"Good morning / Good afternoon / Good evening, Abdul Sattar"** (before 05:00 and after 22:00 it says "Hello" and reminds you to rest your eyes) — with the date, what is switched on (camera, picture saving, voice), and a "Prepared by Abdul Sattar" card. The name comes from `ASSISTANT_USER_NAME` or the *Your name* field in Voice Assistant; the greeting uses this computer's clock. The page has **eight sections**, each with a one-line description; the sidebar links jump to each:
 
 | # | Section | What is in it |
 | --- | --- | --- |

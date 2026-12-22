@@ -7,6 +7,7 @@ are checked here; its JavaScript has its own tests (``tests/js``).
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -101,18 +102,62 @@ class TestStructure:
         for section in SECTIONS:
             assert f"[{section.title}](#{section.anchor})" in sidebar
 
-    def test_the_user_is_welcomed_by_name(self) -> None:
-        assert "Welcome, Abdul Sattar" in markdown_text(run_app())
+    @pytest.mark.parametrize(
+        ("hour", "greeting"),
+        [(8, "Good morning"), (13, "Good afternoon"), (19, "Good evening"), (23, "Hello")],
+    )
+    def test_the_user_is_greeted_by_name_for_the_time_of_day(self, monkeypatch: pytest.MonkeyPatch, hour: int, greeting: str) -> None:
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, hour, 5))
+        text = markdown_text(run_app())
+        assert f"{greeting}, Abdul Sattar" in text
 
-    def test_the_welcome_follows_the_configured_name(self) -> None:
+    def test_the_header_says_welcome_with_the_date_and_time(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, 16, 25))
+        text = "\n".join(c.value for c in run_app().caption)
+        assert "Welcome \u00b7 Tuesday, 22 December 2026 \u00b7 16:25" in text
+
+    def test_a_late_night_visit_gets_a_gentle_reminder_to_rest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, 23, 30))
+        assert "Take a break if your eyes feel tired" in "\n".join(c.value for c in run_app().caption)
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, 10, 0))
+        assert "Take a break if your eyes feel tired" not in "\n".join(c.value for c in run_app().caption)
+
+    def test_the_greeting_follows_the_configured_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, 9, 0))
         fakes.BASE["settings"] = fakes.base_settings(CAMERA_AUTO_START="false", ASSISTANT_USER_NAME="Sam Lee")
         text = markdown_text(run_app())
-        assert "Welcome, Sam Lee" in text and "Abdul Sattar" not in text
+        assert "Good morning, Sam Lee" in text and "Good morning, Abdul Sattar" not in text
 
-    def test_editing_the_name_changes_the_welcome_immediately(self) -> None:
+    def test_editing_the_name_changes_the_greeting_immediately(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.get_now", lambda: datetime(2026, 12, 22, 9, 0))
         at = run_app()
         at.text_input(key="user_name").set_value("Sara").run()
-        assert "Welcome, Sara" in markdown_text(at) and not at.exception
+        assert "Good morning, Sara" in markdown_text(at) and not at.exception
+
+    def test_the_author_credit_is_in_the_hero_the_sidebar_and_the_footer(self) -> None:
+        at = run_app()
+        credit = "Prepared by Abdul Sattar \u00b7 AI Full-Stack Engineer \u2192 Applied AI / LLM Engineer"
+        assert any(credit in c.value for c in at.sidebar.caption)
+        assert sum(credit in c.value for c in at.main.caption) == 1  # the footer line
+        text = markdown_text(at)
+        assert "#### Abdul Sattar" in text
+        assert any("AI Full-Stack Engineer \u2192 Applied AI / LLM Engineer" == c.value for c in at.caption)
+
+    def test_the_author_credit_does_not_depend_on_the_configured_name(self) -> None:
+        fakes.BASE["settings"] = fakes.base_settings(CAMERA_AUTO_START="false", ASSISTANT_USER_NAME="Sam Lee")
+        assert "#### Abdul Sattar" in markdown_text(run_app())
+
+    def test_sections_with_a_description_show_it_under_the_heading(self) -> None:
+        captions = "\n".join(c.value for c in run_app().caption)
+        for section in SECTIONS:
+            if section.blurb:
+                assert section.blurb in captions
+
+    def test_the_hero_shows_the_camera_state_chips(self, worker: fakes.FakeWorker) -> None:
+        assert "Camera off" in markdown_text(run_app())
+        worker.active = True
+        worker.state = running()
+        assert "Camera on" in markdown_text(run_app())
 
     def test_an_invalid_name_is_reported_and_the_previous_settings_are_kept(self) -> None:
         at = run_app()
