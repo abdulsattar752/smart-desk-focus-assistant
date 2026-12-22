@@ -1,31 +1,65 @@
 # Streamlit configuration for the Smart Desk Focus Assistant dashboard.
-# Dark charcoal page, black surfaces, neon-green accents, white text.  Colours live here (not in CSS)
-# so every widget follows them.  Contrast (WCAG): white on charcoal 16.8:1, neon green on charcoal
-# 12.6:1, white button label on the primary green 4.6:1.
+# "Hacker terminal" brand: near-black page, phosphor-green text, neon-green (#00ff41) accents, cyan
+# (#2ee6ff) as the second brand colour, a monospace font and sharp corners.  Colours live here (not in
+# CSS) so every widget follows them; app/hacker.css only adds the effects (glow, scanlines, animation).
+# Contrast (WCAG), checked by tests/test_streamlit_config.py: body text on the page 18.9:1, neon green
+# 15.0:1, cyan links 13.5:1, white button label on the primary green 4.6:1.
+# Privacy: no web-font URLs.  "monospace" is the font that ships inside Streamlit itself.
 
 [theme]
 base = "dark"
 # Primary buttons carry white text, so the fill is a deeper green than the neon accent (4.6:1 with white).
 primaryColor = "#00873a"
-backgroundColor = "#1b1e20"
-secondaryBackgroundColor = "#0a0a0a"
-textColor = "#ffffff"
-borderColor = "#2f3a35"
-# The neon accent: links, ":green[...]" text and the status icons.
-linkColor = "#39ff88"
-greenColor = "#39ff88"
-greenTextColor = "#39ff88"
-baseRadius = "10px"
+backgroundColor = "#020503"
+secondaryBackgroundColor = "#07120a"
+textColor = "#d8ffe4"
+borderColor = "#1b6e38"
+# Links are cyan, so they stand apart from the green status text.
+linkColor = "#2ee6ff"
+linkUnderline = false
+# The neon accent: ":green[...]" text, the status icons and the badges.
+greenColor = "#00ff41"
+greenTextColor = "#00ff41"
+blueColor = "#2ee6ff"
+blueTextColor = "#2ee6ff"
+redColor = "#ff3b5c"
+orangeColor = "#ff7a3d"
+yellowColor = "#ffb02e"
+violetColor = "#d96bff"
+grayColor = "#8aa396"
+codeTextColor = "#00ff41"
+codeBackgroundColor = "#020a05"
+font = "monospace"
+headingFont = "monospace"
+codeFont = "monospace"
+baseFontSize = 15
+baseRadius = "3px"
+buttonRadius = "3px"
+showWidgetBorder = true
 paddingTop = "2.5rem"
 paddingBottom = "2rem"
 metricValueFontSize = "2rem"
 metricValueFontWeight = 650
 # A calmer heading scale: the page title, then the eight section headings (h2), then sub-headings.
-headingFontSizes = ["2.4rem", "1.7rem", "1.3rem", "1.1rem", "1rem", "0.9rem"]
+headingFontSizes = ["2.3rem", "1.55rem", "1.25rem", "1.1rem", "1rem", "0.9rem"]
 headingFontWeights = [750, 700, 650, 600, 600, 600]
+dataframeBorderColor = "#1b6e38"
+dataframeHeaderBackgroundColor = "#0c2414"
+dataframeHeaderTextColor = "#00ff41"
 # Order matches the "time in each state" chart:
-# focused, distracted, drowsy, phone detected, no face.
-chartCategoricalColors = ["#39ff88", "#ffb02e", "#ff7a3d", "#ff5c6c", "#9aa4a0"]
+# focused, distracted, drowsy, phone detected, no face.  The colours keep their meaning
+# (green = fine, amber/orange = warning, red = phone, grey = nothing to measure).
+chartCategoricalColors = ["#00ff41", "#ffb02e", "#ff7a3d", "#ff3b5c", "#8aa396"]
+
+[theme.sidebar]
+backgroundColor = "#010302"
+secondaryBackgroundColor = "#06100a"
+textColor = "#d8ffe4"
+borderColor = "#1b6e38"
+primaryColor = "#00873a"
+linkColor = "#2ee6ff"
+codeTextColor = "#00ff41"
+codeBackgroundColor = "#020a05"
 
 [server]
 # Privacy: serve the dashboard to this computer only. Streamlit's default is to listen on every network
