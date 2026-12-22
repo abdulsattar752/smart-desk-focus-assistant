@@ -89,6 +89,29 @@ OWL-ViT needs about 1 GB of memory and about 3 seconds per answer on this CPU, s
 * **Only while useful.** The process is started only while hand tracking, object recognition and the open-vocabulary switch are all on; switching one off closes it (frees ≈ 1 GB), switching it back on starts it again.
 * **Tests never start it.** An autouse fixture in `tests/conftest.py` replaces the client class, so no test can spawn a process or download weights by accident. The process tests use a real child process with a **fake** backend.
 
+## 2c. Talking to the assistant (`src/chat/`)
+
+A voice question must never stall the camera or the page, so a turn runs on **one background thread** and the page only starts it and reads an immutable `ChatState` (phase, detail, words heard, notice, error, conversation).
+
+```
+ page: "Ask by voice" ──► ChatService (thread "chat-turn")                         page: fragment polls state() every 0.5 s while busy
+   hold_voice(True) ─► camera pipeline stops its own alerts/announcements for the turn (decided again afterwards, nothing lost)
+   WhisperTranscriber.load() ─► MicListener.listen() ─► Endpointer(loudness) ─► Recording (float32, memory only)
+   WhisperTranscriber.transcribe(audio) ─► text   (the recording is dropped here)
+   ChatBrain.reply(text, ChatContext, last 4 turns)
+        ├─ rules.answer()  exact answers from the live numbers (state, session, object, time, name)   source = "rules"
+        └─ OllamaClient.complete()  open questions, text facts only, loopback URL only               source = "model"
+        └─ otherwise an honest "I am not sure how to answer that"                                     source = "none"
+   VoiceAlertManager.say(answer)  (its own speech thread) ─► wait until done ─► hold_voice(False)
+```
+
+* **Rules first, model second.** Anything the app knows exactly is answered from `ChatContext` (a frozen copy of the worker state), so a number is never made up. The model gets the same facts as text and is told not to claim where you look.
+* **Half-duplex.** The microphone is never open while the app speaks, and the camera pipeline's own voice is held for the whole turn (`VisionWorker.set_voice_hold` -> `MonitoringPipeline.set_voice_hold`), so the app never hears itself or talks over its own answer.
+* **Finding the end of a question** (`Endpointer`): 0.4 s of room noise sets a threshold (3 times the 20th-percentile level, clamped to 0.008 .. 0.06); speech starts after three loud 50 ms blocks, ends after `CHAT_END_OF_SPEECH_SECONDS` below 60 % of the threshold, and is cut at `CHAT_MAX_SPEECH_SECONDS`. 0.3 s before the start and 0.2 s after the end are kept so no word is clipped.
+* **Not trusted.** Whisper weights are `.safetensors`, `trust_remote_code` is never used; the Ollama URL must be loopback (`ChatConfig` refuses anything else) and the HTTP client bypasses any system proxy.
+* **Model names.** Ollama lists `llama3.2:3b` but answers a request for plain `llama3.2` only if `llama3.2:latest` exists, so the client resolves the configured name to the installed tag and sends that (a bug found only by running the real server).
+* **Tests never use a microphone, a model or a server of the real kind.** The listener takes any sound source, the transcriber any loader, and the Ollama client talks to a small fake HTTP server in the tests.
+
 ## 3. The algorithms
 
 **Eye Aspect Ratio.** For each eye six landmarks p1…p6 (corners p1/p4, lids p2,p3 above and p5,p6 below):
@@ -169,6 +192,7 @@ OWL-ViT needs about 1 GB of memory and about 3 seconds per answer on this CPU, s
 | Hand / object / voice assistant on the real camera with the real models and the real pipeline (nobody holding anything): about 10.7 fps with the hand model on every frame (92 % of one core on the i5-7200U), 0 / 1 / 2 hands tracked as they entered and left the picture, camera re-opened and released after `stop()`. `python main.py --check` passes including the hand-model step. The real dashboard, driven through Streamlit's test runner with the real worker and camera: auto-start, the six recognition tiles, *Stop* releases the camera, a reload after *Stop* does not restart it. | **The eight physical scenarios** (empty hand, hold a phone / bottle / book, show an object without holding it, change objects, cool-down, voice off / on). They need a person and real objects; run `python tests/manual/guided_webcam_check.py`. Until you do, whether *held* is judged correctly with your objects, camera and lighting is unverified. |
 | The guided script ran end to end on the real camera with nothing in front of it. It reported *inconclusive* (no hand) and *fail* (no object placed), as it should, and released the camera. | That a pass verdict from the guided script, on your objects, means the feature works for you. Speech from `say()` was only exercised at volume 0 (nothing heard). |
 | `python main.py --check` passes: camera (DirectShow, 1280×720 Motion-JPEG), face model, YOLO (≈ 65–120 ms/frame, varying between runs), voice. | Voice at normal volume was exercised at volume 0 only (the speech thread and engine work; you should hear it once). |
+| Talk to the assistant: the production listener plus the real Whisper model read back four generated spoken questions exactly (offline; about 2.7 s each after a one-time 13 s load); the real default microphone opens at 16 kHz (loudness number only, nothing kept); the real `llama3.2:3b` answered through the production client and brain (22.7 s for the first answer, 2.8 to 4.6 s after) and exposed a model-name bug that is now fixed and tested. | **A complete spoken question in a real person's voice through the real microphone** (I never recorded or listened to real speech), Whisper's accuracy on real accents and room noise, and how the page looks next to the user's live camera. |
 | Screen recorder: 23 JavaScript tests and 29 Python tests against a scripted fake browser; the component loads in Streamlit without errors. | **Recording in a real Chrome / Edge**, the MP4 / WebM choice, audio capture, and the FFmpeg conversion (FFmpeg is not installed here; the converter is faked in tests). |
 | Real dashboard end to end through Streamlit's agent API: start → models load (≈ 12 s) → run → stop → camera released, no exceptions or warnings in the console. | Face-dependent behaviour (drowsy, looking away, calibration) was exercised in the unit tests and in a synthetic-frame dashboard run. During the live dashboard run nobody sat in front of the camera, so that run showed `NO FACE`. |
 | Dashboard layout checked in a real browser (Edge), using synthetic frames, in the idle, focused, distracted and phone-detected states (the drowsy and no-face displays are covered by the app tests only); memory stable over a 70 s run, binds to `127.0.0.1` only. | macOS / Linux; multiple simultaneous browser tabs (the app is designed for one user and one tab). |

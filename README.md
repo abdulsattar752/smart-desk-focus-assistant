@@ -15,7 +15,7 @@ A real-time computer-vision assistant that watches your webcam while you work an
 
 New: **AI Hand Object Recognition & Voice Assistant.** It tracks your hands, names everyday objects in the camera view (phone, bottle, book, cup, laptop, …), works out whether you are *holding* one, and says so ("You are holding a book.") — without nagging. See [Hand & object recognition](#hand--object-recognition--voice-assistant).
 
-New in the **advanced upgrade**: a second, *open-vocabulary* model that tries to name objects YOLO does not know (and honestly says "I cannot identify it" when it cannot), a voice that addresses you by name, a redesigned **eight-section dashboard**, a **browser screen recorder**, and an automatic **gallery of detection pictures**. See [Open-vocabulary recognition](#open-vocabulary-recognition-any-object), [Screen recording](#screen-recording) and [Detection images](#detection-images-gallery).
+New in the **advanced upgrade**: a second, *open-vocabulary* model that tries to name objects YOLO does not know (and honestly says "I cannot identify it" when it cannot), a voice that addresses you by name, a redesigned **nine-section dashboard**, a **voice chat** (ask a question out loud or by typing and the assistant answers in words and in its voice), a **browser screen recorder**, and an automatic **gallery of detection pictures**. See [Open-vocabulary recognition](#open-vocabulary-recognition-any-object), [Talking to the assistant](#talking-to-the-assistant), [Screen recording](#screen-recording) and [Detection images](#detection-images-gallery).
 
 Everything runs **locally on your laptop**: no cloud, no paid API, no video recording. (The only network use is the one-time download of model files.)
 
@@ -25,7 +25,7 @@ Everything runs **locally on your laptop**: no cloud, no paid API, no video reco
 
 ## Contents
 
-1. [Features](#features) · 2. [Technologies](#technologies) · 3. [How it works](#architecture) · 4. [Install](#installation) · 5. [Run](#running-it) · 6. [Using the webcam](#using-the-webcam) · 7. [Model downloads](#how-the-models-are-loaded-and-downloaded) · 8. [Hand & object recognition + voice assistant](#hand--object-recognition--voice-assistant) · 9. [Open-vocabulary recognition](#open-vocabulary-recognition-any-object) · 10. [Personalised voice](#personalised-voice) · 11. [Screen recording](#screen-recording) · 12. [Detection images](#detection-images-gallery) · 13. [Configuration](#configuration) · 14. [Tests](#tests) · 15. [Manual webcam tests](#manual-webcam-and-yolo-tests) · 16. [Privacy](#privacy) · 17. [Limitations](#detection-limitations) · 18. [Troubleshooting](#troubleshooting) · 19. [Future improvements](#future-improvements)
+1. [Features](#features) · 2. [Technologies](#technologies) · 3. [How it works](#architecture) · 4. [Install](#installation) · 5. [Run](#running-it) · 6. [Using the webcam](#using-the-webcam) · 7. [Model downloads](#how-the-models-are-loaded-and-downloaded) · 8. [Hand & object recognition + voice assistant](#hand--object-recognition--voice-assistant) · 9. [Open-vocabulary recognition](#open-vocabulary-recognition-any-object) · 10. [Personalised voice](#personalised-voice) · 11. [Talking to the assistant](#talking-to-the-assistant) · 12. [Screen recording](#screen-recording) · 13. [Detection images](#detection-images-gallery) · 14. [Configuration](#configuration) · 15. [Tests](#tests) · 16. [Manual webcam tests](#manual-webcam-and-yolo-tests) · 17. [Privacy](#privacy) · 18. [Limitations](#detection-limitations) · 19. [Troubleshooting](#troubleshooting) · 20. [Future improvements](#future-improvements)
 
 More depth (execution flow, call graph, interview talking points): [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
 
@@ -50,8 +50,9 @@ Also:
 * **Voice alerts** (offline, `pyttsx3`): "Please focus on your work.", "You are looking away.", "Please put your phone away.", "Please keep your eyes open." Per-alert cool-down so it never nags; speaking never blocks the video.
 * **Voice assistant** (new, same offline voice): "You are holding a mobile phone.", "I detected a cup near your hand.", "Unknown object detected." Once per appearance, 5 s configurable cool-down, announces again when the object changes, own ON/OFF switch.
 * **Camera starts automatically** (new): `python main.py` and the dashboard switch the webcam on when they start (`CAMERA_AUTO_START=false` turns the dashboard's auto-start off). The camera is always released on stop or exit.
-* **Streamlit dashboard** in a *hacker-terminal* look (near-black, neon green and cyan, monospace, with optional animation) and **eight sections**: Live AI Vision, Hand & Object Recognition, Focus Monitoring, Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings. See [Running it](#running-it).
+* **Streamlit dashboard** in a *hacker-terminal* look (near-black, neon green and cyan, monospace, with optional animation) and **nine sections**: Live AI Vision, Hand & Object Recognition, Focus Monitoring, Voice Assistant, Talk to the Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings. See [Running it](#running-it).
 * **Personalised voice**: "Abdul Sattar, you are holding a mobile phone." The name, speech rate and volume are settings; a **Test voice** button speaks a sample.
+* **Talk to the assistant**: press *Ask by voice*, say a question in English (or type it) and get the answer as text and in the voice. Questions about your focus, the session, distractions, what it sees and the time are answered exactly from the live numbers; other questions go to a local AI model (Ollama) if you have it installed. Push-to-talk only, nothing is recorded, nothing leaves this computer. See [Talking to the assistant](#talking-to-the-assistant).
 * **Screen recorder** in the browser (start / stop, timer, download, screenshot) and a **gallery** of the pictures taken when an object appears in your hand (download one or all as a ZIP, delete one or all).
 * **Command-line mode** with an OpenCV window (`python main.py`) and a one-command self-test (`python main.py --check`).
 * Handles a missing webcam, a busy camera and model-loading failures with readable messages (a missing hand or YOLO model only switches that feature off).
@@ -129,8 +130,9 @@ Git Bash / macOS / Linux: activate with `source .venv/Scripts/activate` (Git Bas
 | `opencv-python` | Webcam capture, `solvePnP`, drawing. | 5.1.0.95 |
 | `numpy` | Landmark math. | 2.5.5 |
 | `ultralytics` | YOLOv8 for phone detection and object recognition (installs PyTorch, CPU build on Windows). | 8.4.246 |
-| `transformers` | OWL-ViT, the open-vocabulary model (runs in a separate process; uses the PyTorch that Ultralytics installs). Optional: with `OPENVOCAB_ENABLED=false` it is never imported. | 5.27.1 |
+| `transformers` | OWL-ViT, the open-vocabulary model (runs in a separate process; uses the PyTorch that Ultralytics installs), and Whisper, the speech-to-text model of *Talk to the Assistant* (loaded on the first voice question). Optional: with `OPENVOCAB_ENABLED=false` and no voice question it is never imported. | 5.27.1 |
 | `pyttsx3` | Offline voice (Windows SAPI5; uses `comtypes`/`pywin32`). | 2.99 |
+| `sounddevice` | Reads the microphone for *Talk to the Assistant*, only while you press *Ask by voice*. | 0.5.6 |
 | `streamlit` | Dashboard (uses `st.grid`, `st.skeleton`, `st.echarts_chart`, fragments). | 1.68.0 |
 | `pytest` | Tests. | 9.2.0 |
 
@@ -157,7 +159,7 @@ Run it **from the project folder** (so the theme in `.streamlit/config.toml` is 
 3. Watch the status banner, tiles, the **Live Hand & Object Recognition** section and the session statistics. Tune thresholds under **Detection thresholds**.
 4. Press **Stop monitoring** to release the camera. After a manual Stop, reloading the page or opening a second tab does **not** switch the camera back on (auto-start happens once per server run). If you simply close the tab, monitoring stops itself after 3 minutes without a browser; Stop is immediate.
 
-The page opens with a header that greets you for the time of day by name — **"Good morning / Good afternoon / Good evening, Abdul Sattar"** (before 05:00 and after 22:00 it says "Hello" and reminds you to rest your eyes) — with the date, what is switched on (camera, picture saving, voice), and a "Prepared by Abdul Sattar" card. The name comes from `ASSISTANT_USER_NAME` or the *Your name* field in Voice Assistant; the greeting uses this computer's clock. The page has **eight sections**, each with a one-line description; the sidebar links jump to each:
+The page opens with a header that greets you for the time of day by name — **"Good morning / Good afternoon / Good evening, Abdul Sattar"** (before 05:00 and after 22:00 it says "Hello" and reminds you to rest your eyes) — with the date, what is switched on (camera, picture saving, voice), and a "Prepared by Abdul Sattar" card. The name comes from `ASSISTANT_USER_NAME` or the *Your name* field in Voice Assistant; the greeting uses this computer's clock. The page has **nine sections**, each with a one-line description; the sidebar links jump to each:
 
 | # | Section | What is in it |
 | --- | --- | --- |
@@ -165,10 +167,11 @@ The page opens with a header that greets you for the time of day by name — **"
 | 2 | **Hand & Object Recognition** | the status badges `HAND DETECTED` · `OBJECT DETECTED` · `OBJECT IN HAND` · `OBJECT NOT ASSOCIATED WITH HAND` · `UNKNOWN OBJECT`, six tiles (hand status, hands, object name, confidence, hand link, voice) and an honest note on what can be named |
 | 3 | **Focus Monitoring** | the focus state banner and tiles, session timer, focus score, distraction causes, time-per-state chart, recent events |
 | 4 | **Voice Assistant** | on/off, your name, speech rate and volume, **Test voice**, cool-down, the last sentence spoken |
-| 5 | **Screen Recording** | start / stop, timer, download, screenshot; notes on audio, MP4 vs WebM, FFmpeg and OBS Studio; a camera-snapshot PNG download |
-| 6 | **Detection History** | one row per saved detection (time, name, confidence, status, hand link) |
-| 7 | **Captured Images Gallery** | download or delete one picture, download all as a ZIP, delete all |
-| 8 | **Settings** | switches (phone, hands, objects, *open vocabulary*, automatic picture saving), threshold sliders, reset to defaults, and "how the numbers are measured" with the privacy notes |
+| 5 | **Talk to the Assistant** | *Ask by voice* and a typed-question box, the conversation (each answer says whether it came from the live numbers or from the local AI model), what the assistant is doing (loading, listening, thinking, speaking), Cancel, Clear conversation, a *Speak the answers* switch, and whether the local AI model (Ollama) is reachable |
+| 6 | **Screen Recording** | start / stop, timer, download, screenshot; notes on audio, MP4 vs WebM, FFmpeg and OBS Studio; a camera-snapshot PNG download |
+| 7 | **Detection History** | one row per saved detection (time, name, confidence, status, hand link) |
+| 8 | **Captured Images Gallery** | download or delete one picture, download all as a ZIP, delete all |
+| 9 | **Settings** | switches (phone, hands, objects, *open vocabulary*, automatic picture saving), threshold sliders, reset to defaults, and "how the numbers are measured" with the privacy notes |
 
 Sidebar: logo · Start / Stop · Recalibrate · Camera index (locked while running) · **Animated effects** switch · section links · privacy notes. If you started the dashboard **before** this upgrade, stop it (Ctrl+C in its terminal) and run `streamlit run app/dashboard.py` again: a running server keeps the old code in memory.
 
@@ -219,6 +222,7 @@ Three small model files (about 18 MB in total) are fetched **once**, on first us
 | `hand_landmarker.task` | 7.8 MB | the same bucket (`.../hand_landmarker/hand_landmarker/float16/1/...`; `HANDS_MODEL_URL`) | hand tracking |
 | `yolov8n.pt` | 6.5 MB | Ultralytics' GitHub release assets (fetched through Ultralytics' own downloader) | phone detection and object recognition |
 | `models/huggingface/…owlvit-base-patch32` | about 600 MB | Hugging Face (`google/owlvit-base-patch32`, Apache-2.0, `safetensors` weights, no remote code is run) | the open-vocabulary tier |
+| `models/huggingface/…whisper-base.en` | about 280 MB | Hugging Face (`openai/whisper-base.en`, `safetensors` weights, no remote code is run) | speech to text for *Talk to the Assistant*; fetched once, on the first voice question (forbid it with `CHAT_WHISPER_AUTO_DOWNLOAD=false`) |
 
 * The two MediaPipe models are downloaded to a temporary `.part` file and renamed when complete, so an interrupted download never leaves a corrupt model behind. The YOLO file is fetched by Ultralytics' own downloader.
 * After the first run everything works **offline**.
@@ -315,9 +319,37 @@ The assistant addresses you by name (`ASSISTANT_USER_NAME`, default "Abdul Satta
 | Object seen, no hand near it | "Abdul Sattar, I detected a book." |
 | Nothing can be named | "Abdul Sattar, I can see an object in your hand, but I cannot identify it confidently." |
 
-The welcome is said once each time monitoring starts, before any object is named (so the first object sentence does not say "Hello" again). It is **spoken only: the app has no microphone input, so it cannot hear an answer** to "Are you ready to focus?". Switch it off with *Spoken welcome* in Voice Assistant or `ASSISTANT_WELCOME_ENABLED=false`; it is also skipped when the voice assistant is off or no speech engine exists.
+The welcome is said once each time monitoring starts, before any object is named (so the first object sentence does not say "Hello" again). The welcome itself is **spoken only: it does not listen for an answer** to "Are you ready to focus?". To talk to the assistant, use [Talk to the Assistant](#talking-to-the-assistant), where you press a button first. Switch it off with *Spoken welcome* in Voice Assistant or `ASSISTANT_WELCOME_ENABLED=false`; it is also skipped when the voice assistant is off or no speech engine exists.
 
 *Speech rate* (`ALERTS_SPEECH_RATE`, words per minute) and *volume* (`ALERTS_VOLUME`) are sliders in the Voice Assistant section; **Test voice** speaks a sample sentence with the current name and settings (it uses the running app's speech engine, or a temporary one if monitoring is stopped). Speaking never blocks the camera loop; the cool-down rules described above still apply.
+
+## Talking to the assistant
+
+The **Talk to the Assistant** section (5 of 9) lets you ask a question and get the answer as text *and* in the assistant's voice, the way you would talk to an AI chatbot, but on this computer.
+
+1. Press **Ask by voice** and say your question in English, for example "What do you see?". It listens until you stop talking (at most about 12 seconds; it gives up after 6 seconds of silence). Or type the question and press **Ask**.
+2. The page shows what it is doing (*preparing the speech model* → *listening* → *understanding* → *thinking* → *speaking*) and the words it heard. **Cancel** stops listening; **Clear conversation** forgets the chat; **Speak the answers** turns the voice off if you only want text.
+3. The first voice question loads the speech model (about 13 s on the test machine) and, on a fresh install, downloads it once (about 280 MB). Afterwards a question takes about 2 to 3 seconds to understand.
+
+### Two kinds of answers (each answer says which one it is)
+
+* **Exact answers, worked out from the numbers on the page** (no AI model needed, instant): *what do you see / what am I holding*, *am I focused*, *how long have I been focused*, *how many times was I distracted*, *how long is this session*, *what time / date is it*, *what is my name*, *who are you*, *what can you do*, thank you, goodbye, hello. These never invent a number: if the camera is off it says so instead of guessing.
+* **Open questions** ("give me a tip for studying", "what is the capital of France") go to a **local AI model** through [Ollama](https://ollama.com), which is free and runs on this computer. It is optional: install Ollama, run `ollama pull llama3.2` once, and the page's last line under the buttons turns to "Ollama is running with llama3.2:3b". If Ollama is not running, the assistant says so honestly and keeps answering the exact questions. The model only receives **text facts** (your focus state, session numbers, the object name) plus up to four earlier turns, never a picture or sound; the address must be this computer, otherwise the setting is refused. Its answers can be wrong and are labelled as written by the model.
+
+### What it will not do
+
+* **It does not claim to know where you look.** Attention is estimated from head direction; asked "where am I looking?" it says your head is turned towards or away from the screen, and the model is told never to claim more.
+* **It is push-to-talk, never always listening.** The microphone opens only while you press *Ask by voice*, and it is never open while the assistant speaks. While a question is being answered the camera's own spoken reminders wait (they are not lost), so the two voices never overlap and the microphone never hears the app.
+* **English only.** The speech model is `whisper-base.en`; `CHAT_WHISPER_MODEL=openai/whisper-tiny.en` is about twice as fast and a little less accurate.
+
+### Setting it up
+
+`pip install -r requirements.txt` installs everything (`sounddevice` for the microphone, `transformers` for the speech model). Windows must allow desktop apps to use the microphone (*Settings → Privacy → Microphone*). If the wrong microphone is used, list them with `.\.venv\Scripts\python.exe -m sounddevice` and set `CHAT_MIC_INDEX` to the number in front of the right one. All options are in the [configuration table](#configuration) and [.env.example](.env.example); `CHAT_ENABLED=false` removes the feature.
+
+### What I verified, and what I could not
+
+* **Verified:** the exact-answer rules, the model client against a fake Ollama server that behaves like the real one, the microphone listener (start and end of speech, with scripted loudness), the speech-to-text chain on four generated spoken questions (all four read back correctly with the production listener and the real Whisper model, offline), the chat service, the dashboard section (33 tests, 4 of them against the real service the page builds) and the camera pipeline's voice hold. With the **real `llama3.2:3b`** model through the production code: the first answer took 22.7 s (the model loads into memory), then 2.8 to 4.6 s per answer on this CPU, and "where exactly am I looking?" got "I don't have information about your current screen focus." Running it for real found a bug the fake server hid (a plain model name was sent where Ollama needed the installed tag); it is fixed and tested. The real default microphone opens at 16 kHz and a quiet room measured about 0.002 in loudness.
+* **Not verified:** a complete spoken question **in your voice through your microphone**. I cannot speak to it, and I never recorded or listened to anyone's real speech, so I do not know how loud you are at your desk; if it says it heard nothing, the message gives the loudest level it measured, which tells you whether the microphone is muted or too far away. I also did not see the page with your camera running, and the quality of Whisper on accents other than the generated test voice is unknown.
 
 ## Screen recording
 
@@ -379,6 +411,16 @@ Defaults live in [src/utils/config.py](src/utils/config.py) (every value is vali
 | `OPENVOCAB_CANDIDATE_CONFIDENCE` | 0.20 | a weaker hit in the hand is shown as "unknown object" |
 | `OPENVOCAB_THREADS` | 2 | CPU threads for the model process |
 | `OPENVOCAB_EXTRA_LABELS` | (empty) | extra names, e.g. `stapler, lanyard` |
+| `CHAT_ENABLED` | true | the *Talk to the Assistant* section (nothing listens until you press the button) |
+| `CHAT_SPEAK_REPLIES` | true | say the answer aloud as well as showing it (the *Speak the answers* switch) |
+| `CHAT_LLM_ENABLED` | true | open questions go to the local AI model when Ollama is running (false = exact answers only) |
+| `CHAT_LLM_URL` | `http://127.0.0.1:11434` | the model server; it **must be this computer** (`127.0.0.1`, `localhost` or `::1`), anything else is refused |
+| `CHAT_LLM_MODEL` | `llama3.2` | a model you pulled with Ollama; a plain name uses whichever tag is installed (`llama3.2:1b` answers faster) |
+| `CHAT_LLM_TIMEOUT_SECONDS` / `CHAT_LLM_MAX_WORDS` | 90 / 40 | how long to wait for a model answer / how long a spoken answer may be |
+| `CHAT_WHISPER_MODEL` | `openai/whisper-base.en` | speech to text (`openai/whisper-tiny.en` is about twice as fast, a little less accurate) |
+| `CHAT_WHISPER_AUTO_DOWNLOAD` / `CHAT_WHISPER_DIR` | true / `models/huggingface` | fetch the speech model once (about 280 MB) / where it is kept (git-ignored) |
+| `CHAT_MIC_INDEX` | -1 | -1 = the system default microphone, otherwise a device number from `python -m sounddevice` |
+| `CHAT_WAIT_FOR_SPEECH_SECONDS` / `CHAT_MAX_SPEECH_SECONDS` / `CHAT_END_OF_SPEECH_SECONDS` | 6 / 12 / 1.0 | give up after this much silence / stop listening after this long / a pause this long means you finished |
 | `ACTIVITY_ENABLED` | true | save a crop when a new object appears in the hand |
 | `ACTIVITY_FOLDER` / `ACTIVITY_MAX_IMAGES` | `activity` / 200 | where, and how many pictures are kept |
 | `ACTIVITY_CAPTURE_COOLDOWN_SECONDS` | 10 | the same object is not saved again within this time |
@@ -393,13 +435,14 @@ More `OPENVOCAB_*` and `ACTIVITY_*` options (confirmation counts, crop padding, 
 python -m pytest
 ```
 
-About 900 tests (about 90 s) run without a camera, browser or network. (One of them runs 23 JavaScript tests of the screen recorder with Node.js; it is skipped when Node is not installed.)
+About 1,400 tests (about 4½ minutes) run without a camera, microphone, browser or network. (One of them runs 23 JavaScript tests of the screen recorder with Node.js; it is skipped when Node is not installed.)
 
 * EAR calculation, eye-closure and blink detection, head-pose estimation, attention state transitions, phone confirmation, **alert cool-down logic**, configuration, session statistics, the focus engine, the pipeline and the worker thread.
 * **Hand & object recognition:** the hand/object geometry (holding / near / none, the oversize rule), temporal confirmation, the "Unknown Object" rule, **every voice-assistant rule** (once per appearance, 5 s cool-down, change announced immediately, voice off/on, speech engine busy), the shared YOLO model's per-frame cache and throttle, model download and failure handling, the overlay drawing, auto-start, the new command-line flags and keys.
 * The dashboard is tested with Streamlit's `AppTest` against a fake worker (every focus state renders, the recognition section, buttons call the right worker methods, settings reach the worker, auto-start happens once) and its presentation logic is tested directly.
 * **Open vocabulary:** the selection rules (scores, negative names, margins, similar names), the framed message protocol, the model-process client (states, restarts, timeouts, no orphaned processes: it ran a real child process with a *fake* model), how the engine merges YOLO and open-vocabulary answers, and the new dashboard badge, note and switch. **No test downloads or runs the real model**; it was verified separately (see above).
-* **Dashboard sections, voice, gallery, recorder:** the eight sections, callbacks of the gallery buttons (download / delete / ZIP), the personalised sentences, and the recorder component's HTML/JS/Python contract with a scripted fake browser.
+* **Talking to the assistant:** every exact-answer rule and its wording (it must never invent a number or claim to know where you look), the fake-Ollama HTTP client (a server that answers like the real one, including the 404 for a model that is not installed; no proxy; loopback-only addresses), the microphone listener's start/end-of-speech logic, the speech-text cleaning, the chat service's turn flow, the camera pipeline's voice hold, and the dashboard section against a fake service.
+* **Dashboard sections, voice, gallery, recorder:** the nine sections, callbacks of the gallery buttons (download / delete / ZIP), the personalised sentences, and the recorder component's HTML/JS/Python contract with a scripted fake browser.
 * A few tests use the real MediaPipe hand model on a blank frame (skipped automatically if `models/hand_landmarker.task` is not downloaded yet).
 
 These tests use **scripted stand-ins** (fake YOLO boxes, synthetic hand landmarks, a fake speech engine) so every rule can be checked exactly. They show the logic is right; they say **nothing** about how well the models recognise *your* phone or *your* hand on *your* camera. That is what the manual checks below are for.
@@ -460,6 +503,7 @@ python -c "import cv2; from src.detection.phone_detection import PhoneDetector; 
 * **The camera now switches on by itself** (a deliberate change from "only after you press Start"): `python main.py` opens it immediately, and the dashboard opens it the first time the page loads after the server started. It stays on this computer and is never recorded, and Stop releases it. If you want the old behaviour, set `CAMERA_AUTO_START=false` in `.env`.
 * Hand and object recognition keep hand landmarks, object boxes and spoken sentences only in memory (the sentence text is in `logs/app.log` as "Voice announcement queued: …"; the log has no images). The open-vocabulary process receives a picture of the area around your hand through a local pipe and keeps nothing.
 * **One exception, on by default: detection pictures.** When a new object appears in or near your hand a small JPEG crop (hand and object, not the whole frame) is saved in the local, git-ignored `activity/` folder, with its name, time and confidence in `activity/detections.jsonl`. Delete one or all pictures in the dashboard (or delete the folder), or turn it off with `ACTIVITY_ENABLED=false`. Nothing is uploaded.
+* **Talking to the assistant:** the microphone is opened only while you press *Ask by voice* (about 12 seconds at most) and is never open while the assistant speaks. The sound is kept in memory, turned into text on this computer by the Whisper model, and thrown away: it is not written to disk, not logged and not sent anywhere. The conversation is kept in memory only (gone when you press *Clear conversation* or stop the app). What you *said* is never logged; the *answers* are logged like every other spoken sentence ("Voice announcement queued: …" in `logs/app.log`). A model answer is made by Ollama on this computer from text facts only; `CHAT_LLM_URL` is refused unless it points at this computer. The one network use is the one-time speech-model download.
 * **Screen recordings** are made by your browser and held in the tab until you download them; the app never receives them. Files in `recordings/`, `captures/`, `screenshots/` and any `*.mp4`/`*.webm` are git-ignored so a personal video cannot be committed by accident.
 * Files written to disk: `logs/app.log` (text events such as "Session started"), `logs/openvocab.log` (the model process's own messages), `logs/sessions.jsonl` (one line of numbers per finished session: duration, focus %, event counts), the model files in `models/`, and the detection pictures above. Switch off the summaries with `SESSION_SAVE_SUMMARIES=false`.
 * No account, API key, paid service or cloud call. Apart from the one-time model downloads (MediaPipe, Ultralytics and, for the open-vocabulary tier, Hugging Face) I found no network use; I did not audit third-party libraries with a packet capture. Streamlit's anonymous usage statistics are switched off in `.streamlit/config.toml`, and the dashboard page uses no web font, remote image or icon from a CDN (see [Look and feel](#look-and-feel-hacker-terminal-brand)).
@@ -475,6 +519,7 @@ These are properties of the method, not bugs to be fixed by tuning:
 * **"Holding" is an estimate from a flat image.** The app sees where your fingertips are *in the picture*, not in 3D. A hand hovering in front of an object can read as holding it; fingers curled behind a bottle, or an object mostly hidden by the hand, can make it read as only "near" or be missed. Two or more fingertips inside the object's box and a hand-sized object are required, which removes most false claims but not all.
 * **YOLO names only 80 kinds of object**, and a *water bottle* is just a "bottle". The open-vocabulary tier can name about 120 everyday things, including a water bottle, but it is **far less reliable** than YOLO: on 30 test photos 14 of its 17 names were right and wallets were never recognised (see [measured accuracy](#open-vocabulary-recognition-any-object)). Small, partly hidden, reflective or unusual objects are often missed or named wrongly. "Unknown Object" is shown only when something is in or near your hand and no model could name it; for an object no model detects at all, the app says nothing. It can only *name* things in its vocabulary (extend it with `OPENVOCAB_EXTRA_LABELS`). It does not recognise "any" object.
 * **Cost of the open-vocabulary tier:** about 1 GB of extra memory, a one-time ≈ 600 MB download, and a name takes several seconds to appear (one answer takes about 3 s on this CPU). If that is too much, switch it off in Settings or with `OPENVOCAB_ENABLED=false`.
+* **Talking to the assistant: English only, a few seconds per answer.** The speech model is `whisper-base.en` (it will mis-hear some words, names and accents); an open question takes about 3 to 5 seconds on the test CPU once the local model is loaded (about 23 s the first time) and needs Ollama; without it only the exact questions are answered. The local model sees text facts only, can be wrong, and is labelled as such. I could not test it with a real human voice (see [Talking to the assistant](#talking-to-the-assistant)).
 * **No gestures.** The hands are tracked (landmarks) but gestures (thumbs-up, pointing, …) are not classified.
 * **One person, one camera.** If several faces appear, the largest is used. Up to two hands are tracked, whoever they belong to.
 * **The physical hold-an-object tests were not run by me** (they need a person with real objects): neither the eight-scenario check nor the ten-object check. I checked the logic with scripted tests, ran the real pipeline on the real camera with the real hand, YOLO and open-vocabulary models (start-up, frame rate, CPU, memory, camera release) — but with nobody holding anything — and ran the open-vocabulary model on 30 public photos. Run the guided checks above to see how it behaves with your objects. The screen recorder was tested only against a scripted fake browser, not in Chrome or Edge.
@@ -489,6 +534,9 @@ These are properties of the method, not bugs to be fixed by tuning:
 | --- | --- |
 | "Could not open camera" | Close other apps using the webcam; allow camera access for desktop apps in Windows privacy settings; try `--camera 1`; run `python main.py --check`. |
 | Dashboard shows "Starting…" for a long time | The first start downloads ~18 MB of models and needs internet. Look at the terminal for the error. |
+| *Ask by voice* says "I did not hear anything" | The message includes the loudest sound it measured. Under about 0.02 means the microphone is muted, far away or the wrong one: check *Windows Settings → Privacy → Microphone → Let desktop apps access your microphone*, the default input device, and `CHAT_MIC_INDEX` (list devices with `.\.venv\Scripts\python.exe -m sounddevice`). |
+| The first voice question takes a long time | The speech model (about 280 MB) is downloaded once and then loaded (about 13 s). The page says which. Offline? Put the model in `models/huggingface` first or set `CHAT_WHISPER_AUTO_DOWNLOAD=false` and use typed questions. |
+| "Open questions need the free Ollama app" | Install [Ollama](https://ollama.com), run `ollama pull llama3.2`, leave it running. The built-in answers (focus, session, time, what it sees) work without it. |
 | The camera switched on without me pressing Start | That is `CAMERA_AUTO_START` (default on). Set `CAMERA_AUTO_START=false` in `.env` and restart the dashboard. |
 | "Hand tracking is disabled: Could not download the hand model…" | Offline on the first run. Download `hand_landmarker.task` (URL in `.env.example`) into `models/`. Everything else keeps working. |
 | Hand skeleton jumps / low frame rate | `HANDS_FRAME_INTERVAL=2`, or `python main.py --no-hands`; also `OBJECTS_INFERENCE_INTERVAL_SECONDS=0.5`. |

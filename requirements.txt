@@ -24,6 +24,12 @@ transformers>=5,<6
 # --- Voice alerts --------------------------------------------------------------------------
 pyttsx3>=2.90,<3           # Offline text-to-speech (uses Windows SAPI5; no internet or API key)
 
+# --- Talk to the assistant (microphone and speech to text) -----------------------------------
+# The microphone is read with sounddevice only while you press "Ask by voice". Speech to text is Whisper
+# (openai/whisper-base.en, about 280 MB, fetched once into models/huggingface; it uses transformers and PyTorch
+# from above). Open questions use a local Ollama server if you run one (optional; nothing to install here).
+sounddevice>=0.5,<1        # PortAudio bindings (the Windows wheel bundles PortAudio)
+
 # --- Dashboard -----------------------------------------------------------------------------
 streamlit>=1.68,<2         # The dashboard uses st.grid, st.skeleton and st.echarts_chart
 pandas>=2.0                # Used for the dashboard chart (Streamlit installs it anyway)
