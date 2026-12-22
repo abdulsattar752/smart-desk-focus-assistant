@@ -97,6 +97,7 @@ class TestIdle:
                 "Open vocabulary (other objects)",
                 "Improve picture",
                 "Spoken welcome",
+                "Animated effects",
                 "Reduce a colour cast",
             ]
         )
@@ -409,3 +410,51 @@ class TestOtherStates:
         at = run_app()
         assert not at.metric
         assert any("appear here once monitoring" in c.value for c in at.caption)
+
+
+def html_blocks(at: AppTest) -> list[str]:
+    return [element.proto.body for element in at.get("html")]
+
+
+class TestHackerBranding:
+    """The brand is added around the page without changing what the page does."""
+
+    def test_the_page_carries_the_stylesheet_and_the_ticker_on_every_state(self, worker: fakes.FakeWorker) -> None:
+        for state in (WorkerState(status=STATUS_IDLE), running(), WorkerState(status=STATUS_STARTING)):
+            worker.state = state
+            at = run_app()
+            assert not at.exception
+            blocks = html_blocks(at)
+            assert any(block.lstrip().startswith("<style>") and ".st-key-hx_hero" in block for block in blocks)
+            assert any('class="hx-ticker"' in block for block in blocks)
+
+    def test_animations_are_on_by_default_and_the_switch_removes_only_the_motion(self) -> None:
+        at = run_app()
+        assert at.toggle(key="ui_motion").value is True
+        assert any("@keyframes" in block for block in html_blocks(at))
+
+        at.toggle(key="ui_motion").set_value(False).run()
+        assert not at.exception
+        blocks = html_blocks(at)
+        assert not any("@keyframes" in block for block in blocks)
+        assert any(".st-key-hx_hero" in block for block in blocks), "the still look stays when motion is off"
+
+    def test_the_switch_is_a_sidebar_control_with_an_explanation(self) -> None:
+        at = run_app()
+        switch = at.sidebar.toggle(key="ui_motion")
+        assert switch.label == "Animated effects"
+        assert "reduce motion" in switch.help
+
+    def test_the_motion_choice_does_not_touch_the_detection_settings_or_the_worker(self, worker: fakes.FakeWorker) -> None:
+        at = run_app()
+        before = at.toggle(key="voice_enabled").value
+        at.toggle(key="ui_motion").set_value(False).run()
+        assert at.toggle(key="voice_enabled").value == before
+        assert worker.started_with == [] and worker.updated_with == []
+
+    def test_the_page_title_and_its_greeting_text_are_unchanged_by_the_decoration(self) -> None:
+        at = run_app()
+        assert at.title[0].value == "Smart Desk Focus Assistant"  # the glitch, caret and prompts are CSS only
+        headings = [header.value for header in at.header]
+        assert "Live AI Vision" in " ".join(headings)
+        assert not any(">" in heading for heading in headings), "the '>' prompt is drawn by CSS, never put into the text"

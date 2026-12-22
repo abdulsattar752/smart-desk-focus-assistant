@@ -55,6 +55,7 @@ from app.stale_guard import stop_if_stale  # noqa: E402
 
 stop_if_stale()  # a server that started before the code changed would crash below with ImportError / AttributeError
 
+from app.branding import ICON, MOTION_HELP, apply_branding, render_ticker  # noqa: E402
 from app.components.screen_recorder import screen_recorder  # noqa: E402
 from app.view_models import (  # noqa: E402
     AUTHOR_NAME,
@@ -257,6 +258,7 @@ def render_sidebar(worker: VisionWorker, base: Settings, status: str) -> None:
             disabled=active,
             help="0 is the default webcam. Change it only while monitoring is stopped.",
         )
+        st.toggle("Animated effects", key="ui_motion", help=MOTION_HELP)
 
         st.markdown("### :material/list: Sections")
         st.markdown("\n".join(f"- {section.icon} [{section.title}](#{section.anchor})" for section in SECTIONS))
@@ -290,9 +292,10 @@ def rerun_if_status_changed(status: str) -> None:
 def section_header(index: int) -> None:
     """The numbered header of one of the eight sections (it carries the anchor the sidebar links to)."""
     section = SECTIONS[index]
-    st.header(f"{section.icon} {section.title}", anchor=section.anchor)
-    if section.blurb:
-        st.caption(section.blurb)
+    with st.container(key=f"hx_section_{index}"):  # the key is how the stylesheet finds the eight section headings
+        st.header(f"{section.icon} {section.title}", anchor=section.anchor)
+        if section.blurb:
+            st.caption(section.blurb)
 
 
 # --------------------------------------------------------------------------- #
@@ -301,7 +304,7 @@ def section_header(index: int) -> None:
 def render_hero(settings: Settings, status: str, now: datetime) -> None:
     """A time-of-day greeting, the welcome, what is on right now, and who prepared the app."""
     greeting = time_greeting(now)
-    with st.container(border=True):
+    with st.container(border=True, key="hx_hero"):
         left, right = st.columns([3, 2], gap="large", vertical_alignment="center")
         with left:
             st.caption(f"{greeting.icon} Welcome \u00b7 {date_line(now)}")
@@ -310,7 +313,7 @@ def render_hero(settings: Settings, status: str, now: datetime) -> None:
             if greeting.note:
                 st.caption(f":material/self_improvement: {greeting.note}")
             st.markdown(" ".join(chip.markdown for chip in hero_chips(status, settings)))
-        with right, st.container(border=True):
+        with right, st.container(border=True, key="hx_whoami"):
             st.caption(":material/badge: Prepared by")
             st.markdown(f"#### {AUTHOR_NAME}")
             st.caption(AUTHOR_ROLE)
@@ -418,11 +421,12 @@ def render_vision(settings: Settings, state: WorkerState) -> None:
 
     preview, details = st.columns([3, 2], gap="large")
     with preview:
-        st.image(
-            frame_to_jpeg(result.frame),
-            width="stretch",
-            alt=f"Live webcam preview with detection overlay. Current state: {snapshot.state.value.lower()}.",
-        )
+        with st.container(key="hx_preview"):  # the page's scan-line effect is kept off the camera picture
+            st.image(
+                frame_to_jpeg(result.frame),
+                width="stretch",
+                alt=f"Live webcam preview with detection overlay. Current state: {snapshot.state.value.lower()}.",
+            )
         st.caption(
             "Colours: **green** face and held objects \u00b7 **light blue** hands \u00b7 **amber** near a hand "
             "\u00b7 **violet** unknown object \u00b7 **gray** still confirming. A trailing ? marks a guess."
@@ -1031,7 +1035,10 @@ def refresh_interval(status: str, running: float) -> float | None:
 
 
 def main() -> None:
-    st.set_page_config(page_title=APP_TITLE, page_icon=":material/center_focus_strong:", layout="wide")
+    # The tab icon is a local file: a ":material/...:" page icon would be fetched from fonts.gstatic.com (Google).
+    st.set_page_config(page_title=APP_TITLE, page_icon=str(ICON), layout="wide")
+    st.session_state.setdefault("ui_motion", True)
+    apply_branding(motion=bool(st.session_state["ui_motion"]))  # logo + the hacker-terminal look (and its motion)
 
     try:
         base = get_base_settings()
@@ -1050,7 +1057,9 @@ def main() -> None:
     st.session_state["seen_status"] = status
     render_sidebar(worker, base, status)
 
-    st.title(APP_TITLE, icon=":material/center_focus_strong:", anchor=False)
+    with st.container(key="hx_title"):
+        st.title(APP_TITLE, icon=":material/center_focus_strong:", anchor=False)
+    render_ticker()
     render_hero(settings, status, get_now())
 
     section_header(0)  # Live AI Vision

@@ -41,7 +41,7 @@ Also:
 * **Voice alerts** (offline, `pyttsx3`): "Please focus on your work.", "You are looking away.", "Please put your phone away.", "Please keep your eyes open." Per-alert cool-down so it never nags; speaking never blocks the video.
 * **Voice assistant** (new, same offline voice): "You are holding a mobile phone.", "I detected a cup near your hand.", "Unknown object detected." Once per appearance, 5 s configurable cool-down, announces again when the object changes, own ON/OFF switch.
 * **Camera starts automatically** (new): `python main.py` and the dashboard switch the webcam on when they start (`CAMERA_AUTO_START=false` turns the dashboard's auto-start off). The camera is always released on stop or exit.
-* **Streamlit dashboard** (charcoal / black / neon-green) with **eight sections**: Live AI Vision, Hand & Object Recognition, Focus Monitoring, Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings. See [Running it](#running-it).
+* **Streamlit dashboard** in a *hacker-terminal* look (near-black, neon green and cyan, monospace, with optional animation) and **eight sections**: Live AI Vision, Hand & Object Recognition, Focus Monitoring, Voice Assistant, Screen Recording, Detection History, Captured Images Gallery and Settings. See [Running it](#running-it).
 * **Personalised voice**: "Abdul Sattar, you are holding a mobile phone." The name, speech rate and volume are settings; a **Test voice** button speaks a sample.
 * **Screen recorder** in the browser (start / stop, timer, download, screenshot) and a **gallery** of the pictures taken when an object appears in your hand (download one or all as a ZIP, delete one or all).
 * **Command-line mode** with an OpenCV window (`python main.py`) and a one-command self-test (`python main.py --check`).
@@ -157,7 +157,18 @@ The page opens with a header that greets you for the time of day by name — **"
 | 7 | **Captured Images Gallery** | download or delete one picture, download all as a ZIP, delete all |
 | 8 | **Settings** | switches (phone, hands, objects, *open vocabulary*, automatic picture saving), threshold sliders, reset to defaults, and "how the numbers are measured" with the privacy notes |
 
-Sidebar: Start / Stop · Recalibrate · Camera index (locked while running) · section links · privacy notes. If you started the dashboard **before** this upgrade, stop it (Ctrl+C in its terminal) and run `streamlit run app/dashboard.py` again: a running server keeps the old code in memory.
+Sidebar: logo · Start / Stop · Recalibrate · Camera index (locked while running) · **Animated effects** switch · section links · privacy notes. If you started the dashboard **before** this upgrade, stop it (Ctrl+C in its terminal) and run `streamlit run app/dashboard.py` again: a running server keeps the old code in memory.
+
+### Look and feel (hacker-terminal brand)
+
+The dashboard is dressed as a terminal: near-black page, phosphor-green text, neon-green (`#00ff41`) accents, cyan links, a monospace font and sharp corners, with a reticle logo in the sidebar and a `>` prompt before each section heading.
+
+* **Colours and font** are Streamlit theme settings in `.streamlit/config.toml`, so every widget follows them. Edit that one file to re-brand the page. `tests/test_streamlit_config.py` checks the contrast (body text 18.9 : 1, neon green 15 : 1, cyan links 13.5 : 1, the white label on a primary button 4.6 : 1) and that no web font is used.
+* **Effects** are two small CSS files, [`app/hacker.css`](app/hacker.css) (glow, faint scan-lines, the terminal prompts, a falling-code texture behind the welcome panel) and [`app/hacker_motion.css`](app/hacker_motion.css) (the title's blinking caret and brief glitch, the greeting typing itself out, the falling code, a scrolling ticker of facts about the app, a light that slides along each section rule). [`app/branding.py`](app/branding.py) injects them.
+* **Animation is optional.** The **Animated effects** switch in the sidebar turns all motion off (the still look stays), and the page also stays still when your system's *reduce motion* setting is on. The caret blinks once a second and the title glitch lasts about 0.4 s once every 7 s; nothing else blinks.
+* **The camera picture is not touched by any effect.** The scan-lines are drawn over the page but the preview image sits above them; in a browser test with and without the scan-lines, the preview region was identical pixel for pixel.
+* **Nothing is loaded from the internet.** The font is the one built into Streamlit, the falling-code texture is generated as an inline SVG, and the tab icon is a local file. (A `:material/...:` tab icon would be fetched from a Google server; this one is not.) In a headless-Edge check of the dashboard, the only requests were to `127.0.0.1`.
+* The ticker only states things that are true of the app (it runs locally, no cloud, the camera video is never recorded or sent anywhere, attention is estimated and not eye-gaze tracking); it is decoration around the page, not a detection result, and nothing animates over the camera picture.
 
 ### Command-line window
 
@@ -433,7 +444,7 @@ python -c "import cv2; from src.detection.phone_detection import PhoneDetector; 
 * **One exception, on by default: detection pictures.** When a new object appears in or near your hand a small JPEG crop (hand and object, not the whole frame) is saved in the local, git-ignored `activity/` folder, with its name, time and confidence in `activity/detections.jsonl`. Delete one or all pictures in the dashboard (or delete the folder), or turn it off with `ACTIVITY_ENABLED=false`. Nothing is uploaded.
 * **Screen recordings** are made by your browser and held in the tab until you download them; the app never receives them. Files in `recordings/`, `captures/`, `screenshots/` and any `*.mp4`/`*.webm` are git-ignored so a personal video cannot be committed by accident.
 * Files written to disk: `logs/app.log` (text events such as "Session started"), `logs/openvocab.log` (the model process's own messages), `logs/sessions.jsonl` (one line of numbers per finished session: duration, focus %, event counts), the model files in `models/`, and the detection pictures above. Switch off the summaries with `SESSION_SAVE_SUMMARIES=false`.
-* No account, API key, paid service or cloud call. Apart from the one-time model downloads (MediaPipe, Ultralytics and, for the open-vocabulary tier, Hugging Face) I found no network use; I did not audit third-party libraries with a packet capture. Streamlit's anonymous usage statistics are switched off in `.streamlit/config.toml`.
+* No account, API key, paid service or cloud call. Apart from the one-time model downloads (MediaPipe, Ultralytics and, for the open-vocabulary tier, Hugging Face) I found no network use; I did not audit third-party libraries with a packet capture. Streamlit's anonymous usage statistics are switched off in `.streamlit/config.toml`, and the dashboard page uses no web font, remote image or icon from a CDN (see [Look and feel](#look-and-feel-hacker-terminal-brand)).
 * The dashboard is served to **this computer only** (`server.address = "127.0.0.1"` in `.streamlit/config.toml`). Streamlit's own default is to listen on every network interface, which would let other devices on your Wi-Fi see the live preview, so do not remove that setting or run with `--server.address 0.0.0.0` on a shared network.
 
 ## Detection limitations

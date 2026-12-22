@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="#00ff41" stroke-width="4" stroke-linecap="square">
+  <!-- corner brackets (a camera viewfinder) -->
+  <path d="M6 22V6h16M42 6h16v16M58 42v16H42M22 58H6V42"/>
+  <!-- the eye / focus ring -->
+  <circle cx="32" cy="32" r="12" stroke-width="3"/>
+  <circle cx="32" cy="32" r="3.5" fill="#00ff41" stroke="none"/>
+  <!-- cross-hair ticks -->
+  <path d="M32 14v6M32 44v6M14 32h6M44 32h6" stroke="#2ee6ff" stroke-width="3"/>
+</svg>

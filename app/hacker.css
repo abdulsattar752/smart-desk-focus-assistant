@@ -1,0 +1,242 @@
+/* Smart Desk Focus Assistant -- hacker-terminal look (everything here is still; the motion is in hacker_motion.css).
+ *
+ * Colours, the monospace font and the sharp corners come from .streamlit/config.toml.  This file only adds
+ * what a theme cannot: glow, scan-lines, the terminal prompts and the digital-rain texture.
+ * It targets only plain tags, our own .hx-* classes and the .st-key-* classes of containers we named
+ * ourselves (hx_title, hx_hero, hx_whoami, start_btn, stop_btn) -- never Streamlit's private class names.
+ * No web fonts, no @import, no remote images: nothing here contacts the internet.
+ * --hx-rain-a / --hx-rain-b (the inline-SVG rain tiles) are defined in app/branding.py.
+ */
+
+:root {
+  --hx-neon: #00ff41;
+  --hx-cyan: #2ee6ff;
+  --hx-magenta: #ff2bd6;
+  --hx-red: #ff3b5c;
+  --hx-panel: #07120a;
+  --hx-line: #1b6e38;
+  --hx-dim: #9cc9ab;
+  --hx-glow: 0 0 6px rgba(0, 255, 65, 0.55), 0 0 18px rgba(0, 255, 65, 0.25);
+  --hx-glow-soft: 0 0 0 1px rgba(0, 255, 65, 0.12), 0 0 22px rgba(0, 255, 65, 0.1);
+}
+
+::selection {
+  background: var(--hx-neon);
+  color: #000;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hx-line) #020503;
+}
+
+/* ---- CRT scan-lines: a 3 px stripe pattern at about 3% green over the page (the camera picture is lifted above it) ---- */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0, 255, 65, 0) 0 2px, rgba(0, 255, 65, 0.03) 2px 3px);
+}
+
+/* ---- the page title: neon, with a terminal caret ---- */
+.st-key-hx_title h1 {
+  color: var(--hx-neon);
+  text-shadow: var(--hx-glow);
+  letter-spacing: 0.02em;
+}
+.st-key-hx_title h1::after {
+  content: "";
+  display: inline-block;
+  width: 0.5ch;
+  height: 0.9em;
+  margin-left: 0.5ch;
+  vertical-align: -0.08em;
+  background: var(--hx-neon);
+  box-shadow: var(--hx-glow);
+}
+
+/* ---- the camera picture is lifted above the scan-lines so its colours and brightness stay true ---- */
+.st-key-hx_preview {
+  position: relative;
+  z-index: 2147483001;
+}
+
+/* ---- the eight section headings: "> LIVE AI VISION" with a glowing rule ---- */
+[class*="st-key-hx_section_"] h2 {
+  position: relative;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid var(--hx-line);
+  padding-bottom: 0.4rem;
+}
+[class*="st-key-hx_section_"] h2::before {
+  content: ">";
+  content: ">" / ""; /* the prompt is decoration: screen readers skip it where this is supported */
+  margin-right: 0.6ch;
+  color: var(--hx-neon);
+  text-shadow: var(--hx-glow);
+}
+[class*="st-key-hx_section_"] h2::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--hx-neon), rgba(0, 255, 65, 0) 35%);
+  box-shadow: 0 0 8px rgba(0, 255, 65, 0.6);
+}
+
+/* ---- buttons: a neon edge on hover, a standing glow on the start / stop buttons ---- */
+button {
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+button:not(:disabled):hover {
+  box-shadow: 0 0 0 1px var(--hx-neon), 0 0 14px rgba(0, 255, 65, 0.45);
+}
+.st-key-start_btn button,
+.st-key-stop_btn button {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+}
+.st-key-start_btn button {
+  border: 1px solid var(--hx-neon);
+  box-shadow: 0 0 10px rgba(0, 255, 65, 0.35);
+}
+.st-key-stop_btn button {
+  border: 1px solid var(--hx-red);
+  box-shadow: 0 0 10px rgba(255, 59, 92, 0.3);
+}
+.st-key-stop_btn button:not(:disabled):hover {
+  box-shadow: 0 0 0 1px var(--hx-red), 0 0 14px rgba(255, 59, 92, 0.45);
+}
+
+/* ---- the welcome panel: glowing frame and a digital-rain texture behind the text ---- */
+.st-key-hx_hero {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-color: #1f8a45;
+  box-shadow: var(--hx-glow-soft), inset 0 0 50px rgba(0, 255, 65, 0.04);
+}
+.st-key-hx_hero::before,
+.st-key-hx_hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-repeat: repeat;
+}
+.st-key-hx_hero::before {
+  background-image: var(--hx-rain-a);
+  background-size: 320px 420px;
+  opacity: 0.15;
+}
+.st-key-hx_hero::after {
+  background-image: var(--hx-rain-b);
+  background-size: 400px 520px;
+  opacity: 0.08;
+}
+.st-key-hx_hero h2 {
+  width: fit-content;
+  max-width: 100%;
+  text-shadow: var(--hx-glow);
+}
+.st-key-hx_hero h2::after {
+  content: "";
+  display: inline-block;
+  width: 0.55ch;
+  height: 1em;
+  margin-left: 0.5ch;
+  vertical-align: -0.14em;
+  background: var(--hx-neon);
+  box-shadow: var(--hx-glow);
+}
+
+/* ---- the "prepared by" card reads like a terminal session ---- */
+.st-key-hx_whoami {
+  border-color: var(--hx-cyan);
+  background: rgba(2, 5, 3, 0.72);
+  box-shadow: 0 0 0 1px rgba(46, 230, 255, 0.12), 0 0 18px rgba(46, 230, 255, 0.08);
+}
+.st-key-hx_whoami::before {
+  content: "$ whoami";
+  content: "$ whoami" / "";
+  color: var(--hx-cyan);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+}
+
+/* ---- status ticker ---- */
+.hx-ticker {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--hx-line);
+  border-left: 3px solid var(--hx-neon);
+  background: rgba(0, 255, 65, 0.04);
+  color: var(--hx-dim);
+  font-size: 0.78rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  overflow: hidden;
+}
+.hx-ticker__lead {
+  flex: none;
+  color: var(--hx-neon);
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: var(--hx-glow);
+}
+.hx-ticker__lead::before {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.7ch;
+  border-radius: 50%;
+  background: var(--hx-neon);
+  box-shadow: var(--hx-glow);
+}
+.hx-ticker__viewport {
+  flex: 1;
+  min-width: 0;
+}
+.hx-ticker__track {
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+}
+/* Still version: one copy of the items that wraps onto more lines when the window is narrow. */
+.hx-ticker__copy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.8rem;
+}
+.hx-ticker__copy + .hx-ticker__copy {
+  display: none;
+}
+.hx-ticker__item::before {
+  content: "//";
+  margin-right: 0.8ch;
+  color: var(--hx-cyan);
+}
+.hx-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media print {
+  body::after {
+    display: none;
+  }
+}
