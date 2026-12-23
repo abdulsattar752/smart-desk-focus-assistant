@@ -65,6 +65,9 @@ codeBackgroundColor = "#020a05"
 # Privacy: serve the dashboard to this computer only. Streamlit's default is to listen on every network
 # interface, which would let other devices on the same Wi-Fi open the page and see the live webcam preview.
 address = "127.0.0.1"
+# Streamlit's default upload limit is 200 MB, less than a long screen recording (30 minutes at the recorder's
+# 2.5 Mbit/s is about 560 MB).  The converter itself refuses files over 1 GB.
+maxUploadSize = 950
 
 [runner]
 # By default Streamlit runs a full garbage collection after EVERY script run.  This dashboard refreshes

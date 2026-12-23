@@ -30,6 +30,12 @@ pyttsx3>=2.90,<3           # Offline text-to-speech (uses Windows SAPI5; no inte
 # from above). Open questions use a local Ollama server if you run one (optional; nothing to install here).
 sounddevice>=0.5,<1        # PortAudio bindings (the Windows wheel bundles PortAudio)
 
+# --- Sharing screen recordings (optional) --------------------------------------------------
+# "Make a shareable MP4" in the dashboard turns a browser recording (WebM or fragmented MP4) into the plain
+# H.264/AAC MP4 that WhatsApp, Google Drive and social apps accept.  This package contains an FFmpeg build
+# (about 39 MB to download); an FFmpeg already on PATH is used first.  Nothing else needs it.
+imageio-ffmpeg>=0.5,<1
+
 # --- Dashboard -----------------------------------------------------------------------------
 streamlit>=1.68,<2         # The dashboard uses st.grid, st.skeleton and st.echarts_chart
 pandas>=2.0                # Used for the dashboard chart (Streamlit installs it anyway)

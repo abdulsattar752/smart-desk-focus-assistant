@@ -279,7 +279,7 @@ class TestRecordingSection:
         assert [c.key for c in at.get("bidi_component")] == ["screen_recorder"]
         labels = [e.label for e in at.expander]
         assert any("About recordings" in label for label in labels)
-        assert any("WebM" in label and "MP4" in label for label in labels)
+        assert any("shareable MP4" in label for label in labels)
         assert any("OBS" in label for label in labels)
 
     def test_the_guidance_is_honest_about_audio(self) -> None:
@@ -297,14 +297,43 @@ class TestRecordingSection:
     def test_without_ffmpeg_the_conversion_explains_how_to_get_it_or_use_obs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("app.dashboard.find_ffmpeg", lambda: None)
         at = run_app()
-        assert any("FFmpeg is not installed" in i.value and "OBS" in i.value for i in at.info)
+        assert any("FFmpeg is not installed" in i.value and "OBS" in i.value and "requirements.txt" in i.value for i in at.info)
         assert at.get("file_uploader")[0].proto.disabled
+        assert at.radio(key="convert_preset").disabled
 
     def test_with_ffmpeg_the_uploader_is_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("app.dashboard.find_ffmpeg", lambda: "ffmpeg")
         at = run_app()
         assert not at.get("file_uploader")[0].proto.disabled
-        assert "FFmpeg found" in caption_text(at)
+        assert not at.radio(key="convert_preset").disabled
+        assert not any("FFmpeg is not installed" in i.value for i in at.info)
+
+    def test_the_shareable_mp4_panel_is_open_and_comes_before_the_notes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.find_ffmpeg", lambda: "ffmpeg")
+        at = run_app()
+        labels = [e.label for e in at.expander]
+        panel = next(e for e in at.expander if e.label.startswith("Make a shareable MP4"))
+        assert panel.proto.expanded, "people should not have to hunt for it"
+        assert labels.index(panel.label) < next(i for i, label in enumerate(labels) if label.startswith("About recordings"))
+        for place in ("WhatsApp", "Google Drive", "Instagram", "YouTube"):
+            assert place in panel.label or place in caption_text(at)
+        assert "not uploaded anywhere" in caption_text(at)
+
+    def test_the_converter_takes_what_the_recorder_makes_and_offers_two_sizes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("app.dashboard.find_ffmpeg", lambda: "ffmpeg")
+        at = run_app()
+        accepted = {t.lstrip(".") for t in at.get("file_uploader")[0].proto.type}
+        assert {"webm", "mp4"} <= accepted
+        radio = at.radio(key="convert_preset")
+        assert radio.value == "standard"
+        assert [o.split(" (")[0] for o in radio.options] == ["Standard", "Small file"]
+
+    def test_the_upload_limit_is_larger_than_a_long_recording(self) -> None:
+        import tomllib
+
+        config = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+        # 30 minutes at the recorder's 2.5 Mbit/s is about 560 MB; Streamlit's own default (200 MB) would refuse it
+        assert config["server"]["maxUploadSize"] >= 600
 
     def test_the_recorder_is_not_inside_an_auto_refreshing_fragment(self) -> None:
         """A fragment that reruns five times a second would reset a recording in progress."""

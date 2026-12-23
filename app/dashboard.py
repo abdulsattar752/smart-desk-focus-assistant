@@ -113,7 +113,7 @@ from src.core.worker import (  # noqa: E402
 from src.utils.config import ConfigError, Settings, load_settings  # noqa: E402
 from src.utils.picture import prepare_preview  # noqa: E402
 from src.utils.logger import configure_logging  # noqa: E402
-from src.utils.media import convert_to_mp4, find_ffmpeg  # noqa: E402
+from src.utils.media import DEFAULT_PRESET, PRESETS, convert_to_mp4, find_ffmpeg  # noqa: E402
 
 logger = logging.getLogger("dashboard")
 
@@ -834,7 +834,8 @@ def render_recording(worker: VisionWorker) -> None:
     st.caption(
         "Records this whole dashboard (camera view, boxes, status, charts) using your browser's screen capture. "
         "The video stays in this browser tab until you press **Download recording**; nothing is uploaded or "
-        "saved by the app."
+        "saved by the app. To share it on WhatsApp, Google Drive or social apps, run it through "
+        "**Make a shareable MP4** below first."
     )
     screen_recorder(
         key="screen_recorder",
@@ -857,6 +858,11 @@ def render_recording(worker: VisionWorker) -> None:
         help="The current camera picture with the detection overlay. It is created when you click and is not stored.",
     )
 
+    with st.expander(
+        "Make a shareable MP4 (for WhatsApp, Google Drive, Instagram, YouTube ...)", icon=":material/share:", expanded=True
+    ):
+        render_conversion()
+
     with st.expander("About recordings: audio, file type, MP4 and OBS Studio", icon=":material/info:"):
         st.markdown(
             f"""
@@ -866,15 +872,13 @@ def render_recording(worker: VisionWorker) -> None:
   recording if you choose **Entire screen** and tick **Also share system audio**. After each recording the
   panel says whether an audio track was really captured; it never claims audio that is not there.
 - **File type.** Chrome and Edge record **MP4** when the browser supports it and **WebM** otherwise. The
-  panel shows which one you got.
+  panel shows which one you got. Both are made for playing on your own computer: WhatsApp, Google Drive and
+  social apps often refuse them, so run the file through **Make a shareable MP4** first.
 - **Length.** The recording is held in memory until you download it, so it stops by itself after
   {RECORDING_MAX_MINUTES} minutes. Use **OBS Studio** for long sessions.
 - **No microphone.** The microphone is never used.
 """
         )
-
-    with st.expander("Convert a WebM recording to MP4 (optional, needs FFmpeg)", icon=":material/transform:"):
-        render_conversion()
 
     with st.expander("Prefer OBS Studio?", icon=":material/movie:"):
         st.markdown(
@@ -886,22 +890,43 @@ def render_recording(worker: VisionWorker) -> None:
 
 def render_conversion() -> None:
     ffmpeg = find_ffmpeg()
+    st.caption(
+        "A browser's recording is a WebM file or a special \u201cfragmented\u201d MP4, and WhatsApp, Google Drive, Instagram "
+        "and other apps often refuse those. Pick the file you downloaded above and get a standard MP4 that they accept. "
+        "It is converted on this computer; the video is not uploaded anywhere."
+    )
     if ffmpeg is None:
         st.info(
-            "FFmpeg is not installed on this computer, so WebM files cannot be converted here. Install it "
-            "(Windows: `winget install Gyan.FFmpeg`, then restart the dashboard) or record with OBS Studio, "
+            "FFmpeg is not installed on this computer, so recordings cannot be converted here. Run "
+            "`pip install -r requirements.txt` in this project's environment (it adds an FFmpeg that stays inside the "
+            "project) or `winget install Gyan.FFmpeg`, then restart the dashboard. Or record with OBS Studio, "
             "which writes MP4 directly.",
             icon=":material/info:",
         )
-    else:
-        st.caption("FFmpeg found. The conversion runs on this computer; the video is not uploaded anywhere.")
-    uploaded = st.file_uploader("Choose a .webm recording", type=["webm"], key="webm_upload", disabled=ffmpeg is None)
+    uploaded = st.file_uploader(
+        "Choose the recording you downloaded",
+        type=["webm", "mp4", "mkv", "mov"],
+        key="recording_upload",
+        disabled=ffmpeg is None,
+        help="A .webm or .mp4 file from the recorder above (or from any other screen recorder).",
+    )
+    preset_keys = list(PRESETS)
+    st.radio(
+        "Size",
+        preset_keys,
+        key="convert_preset",
+        format_func=lambda key: PRESETS[key].label,
+        captions=[PRESETS[key].help for key in preset_keys],
+        disabled=ffmpeg is None,
+    )
     if uploaded is None:
         st.session_state.pop("mp4_result", None)
         return
-    if st.button("Convert to MP4", key="convert_btn", icon=":material/transform:"):
-        with st.spinner("Converting... long recordings can take a few minutes."):
-            result = convert_to_mp4(uploaded.getvalue(), ffmpeg=ffmpeg)
+    if st.button("Make shareable MP4", key="convert_btn", type="primary", icon=":material/transform:"):
+        with st.spinner("Converting... this takes roughly as long as the recording lasted, or less."):
+            result = convert_to_mp4(
+                uploaded.getvalue(), ffmpeg=ffmpeg, preset=st.session_state.get("convert_preset", DEFAULT_PRESET)
+            )
         st.session_state["mp4_result"] = (Path(uploaded.name).stem, result)
     stored = st.session_state.get("mp4_result")
     if stored is None:
@@ -912,7 +937,7 @@ def render_conversion() -> None:
         st.download_button(
             "Download MP4",
             data=result.data,
-            file_name=f"{stem}.mp4",
+            file_name=f"{stem}-shareable.mp4",
             mime="video/mp4",
             key="mp4_download",
             icon=":material/download:",
